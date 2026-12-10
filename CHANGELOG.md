@@ -28,8 +28,11 @@
 * License clarified as GPL-3.0-or-later.
 * Reorganize as a Cargo workspace: `ffs`, `pack`, `unpack`, and a
   shared `nodelike` library.
-* Prerelease builds (the `latest` release) of `ffs` for Linux, and of
-  `pack`/`unpack` for Linux and macOS, along with all three manpages.
+* Prerelease builds (the `latest` release) of `ffs` for x86-64 and ARM
+  Linux, and of `pack`/`unpack` for x86-64 and ARM Linux and macOS
+  (universal binaries, for Apple Silicon and Intel), along with all
+  three manpages. Release files are named `TOOL-OS-ARCH`, e.g.,
+  `pack-linux-aarch64`.
 * Building `ffs` no longer needs `libfuse-dev` or `pkg-config`; running
   it still needs FUSE.
 * New manpages for `pack` and `unpack`. Shell completions and the `ffs`

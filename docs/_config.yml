@@ -2,10 +2,6 @@ theme: jekyll-theme-tactile
 repository: mgree/ffs
 github:
   public: true
-  ffs_url: https://github.com/mgree/ffs/releases/download/latest/ffs
-  pack_linux_url: https://github.com/mgree/ffs/releases/download/latest/pack.linux
-  unpack_linux_url: https://github.com/mgree/ffs/releases/download/latest/unpack.linux
-  pack_macos_url: https://github.com/mgree/ffs/releases/download/latest/pack.macos
-  unpack_macos_url: https://github.com/mgree/ffs/releases/download/latest/unpack.macos
+  release_url: https://github.com/mgree/ffs/releases/download/latest
 exclude:
   - Gemfile
