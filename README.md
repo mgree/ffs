@@ -2,7 +2,7 @@
 [![Main workflow](https://github.com/mgree/ffs/actions/workflows/build.yml/badge.svg)](https://github.com/mgree/ffs/actions/workflows/build.yml)
 [![Crates.io](https://img.shields.io/crates/v/ffs.svg)](https://crates.io/crates/ffs)
 
-ffs, the **f**ile **f**ile**s**ystem, let's you mount semi-structured
+ffs, the **f**ile **f**ile**s**ystem, lets you mount semi-structured
 data as a filesystem---a tree structure you already know how to work with!
 
 Working with semi-structured data using command-line tools is hard.
@@ -72,14 +72,19 @@ a  a1  b
 ["hi","hello","bye"]
 ```
 
-# External dependencies
+# Installing
 
-You need an appropriate [FUSE](https://github.com/libfuse/libfuse) along with
-[pkg-config](https://www.freedesktop.org/wiki/Software/pkg-config/).
+Download a binary from the [releases
+page](https://github.com/mgree/ffs/releases), or install from
+crates.io:
 
-See [the GitHub build
-workflow](https://github.com/mgree/ffs/blob/main/.github/workflows/build.yml)
-for examples of external dependency installation.
+```shell-session
+$ cargo install ffs                   # Linux only
+$ cargo install ffs-pack ffs-unpack   # installs `pack` and `unpack`
+```
+
+Running `ffs` needs [FUSE](https://github.com/libfuse/libfuse). See
+[INSTALL.md](INSTALL.md) for details, including manpages.
 
 # pack/unpack
 

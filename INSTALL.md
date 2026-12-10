@@ -1,117 +1,106 @@
 `ffs` depends on FUSE, and is currently tested on Linux.
 `pack` and `unpack` are currently tested on Linux and macOS.
 
-# Installing FUSE
+There are three ways to install them: release binaries, `cargo
+install` from crates.io, or building from a clone of the repository.
 
-Run `sudo apt-get install fuse` (or your distro's similar utterance) to install
-[FUSE](https://github.com/libfuse/libfuse). `ffs` needs its `fusermount`
-helper to mount filesystems.
+# Release binaries
 
-# Installing `ffs`
+Each [release](https://github.com/mgree/ffs/releases) has a single
+executable for each tool and platform, the manpages, and
+`SHA256SUMS`:
 
-The easiest way to install `ffs` is to grab a [release
-binary](https://github.com/mgree/ffs/releases). There are two classes
-of release: numbered releases and latest. Numbered releases are
-arbitrary stable milestones; latest releases are automatically
-generated builds from
-[`main`](https://github.com/mgree/ffs/tree/main/).
+| Platform                        | Binaries                                                          |
+| ------------------------------- | ----------------------------------------------------------------- |
+| Linux (x86-64)                  | `ffs-linux-x86_64`, `pack-linux-x86_64`, `unpack-linux-x86_64`    |
+| Linux (64-bit ARM)              | `ffs-linux-aarch64`, `pack-linux-aarch64`, `unpack-linux-aarch64` |
+| macOS (Apple Silicon and Intel) | `pack-macos-universal`, `unpack-macos-universal`                  |
 
-There are builds for x86-64 (`ffs-linux-x86_64`) and 64-bit ARM
-(`ffs-linux-aarch64`). To install the latest build for your machine
-and its manpage:
-
-```shell-session
-$ curl -fLo ffs https://github.com/mgree/ffs/releases/download/latest/ffs-linux-$(uname -m)
-$ curl -fLO https://github.com/mgree/ffs/releases/download/latest/ffs.1
-$ install -m 755 ffs ~/.local/bin/ffs
-$ install -Dm 644 ffs.1 ~/.local/share/man/man1/ffs.1
-```
-
-## Source installations
-
-You can also install it from source. `ffs` is written in Rust, so
-you'll need to have a Rust compiler (1.88 or newer) to hand; building
-it doesn't need any FUSE libraries or headers. To build the latest
-version:
-
-```shell-session
-$ git clone https://github.com/mgree/ffs
-$ cd ffs
-$ cargo install --path ffs
-$ install -Dm 644 man/ffs.1 ~/.local/share/man/man1/ffs.1
-```
-
-You can also run `cargo install ffs` to get the last numbered release
-(0.1.2), which is much older; building it requires `pkg-config` and
-`libfuse-dev`.
-
-# Installing `pack` and `unpack`
-
-`pack` and `unpack` don't use FUSE, so there's nothing else to install
-first.
-
-Release binaries are only available from the [latest
-release](https://github.com/mgree/ffs/releases/tag/latest), since no
-numbered release includes them yet:
-
-| Platform                        | Binaries                                     |
-| ------------------------------- | -------------------------------------------- |
-| Linux (x86-64)                  | `pack-linux-x86_64`, `unpack-linux-x86_64`   |
-| Linux (64-bit ARM)              | `pack-linux-aarch64`, `unpack-linux-aarch64` |
-| macOS (Apple Silicon and Intel) | `pack-macos-universal`, `unpack-macos-universal` |
-
-The release also has their manpages, `pack.1` and `unpack.1`.
+There are two classes of release: numbered releases and latest.
+Numbered releases are stable milestones; the [latest
+release](https://github.com/mgree/ffs/releases/tag/latest) is
+automatically generated from
+[`main`](https://github.com/mgree/ffs/tree/main/). The commands below
+install the newest numbered release; for the newest build from `main`,
+replace `releases/latest/download` with `releases/download/latest`.
 
 ## Linux
+
+`ffs` needs [FUSE](https://github.com/libfuse/libfuse) to mount
+filesystems: run `sudo apt-get install fuse` (or your distro's similar
+utterance) to get its `fusermount` helper. `pack` and `unpack` don't
+need anything else.
 
 Download the binaries for your machine and the manpages, then install
 them in `~/.local`:
 
 ```shell-session
 $ ARCH=$(uname -m)    # x86_64 or aarch64
-$ for f in pack-linux-$ARCH unpack-linux-$ARCH pack.1 unpack.1; do
->   curl -fLO https://github.com/mgree/ffs/releases/download/latest/$f
+$ for f in ffs pack unpack; do
+>   curl -fLo $f https://github.com/mgree/ffs/releases/latest/download/$f-linux-$ARCH
+>   curl -fLO https://github.com/mgree/ffs/releases/latest/download/$f.1
 > done
-$ install -m 755 pack-linux-$ARCH ~/.local/bin/pack
-$ install -m 755 unpack-linux-$ARCH ~/.local/bin/unpack
-$ install -Dm 644 -t ~/.local/share/man/man1 pack.1 unpack.1
+$ install -m 755 ffs pack unpack ~/.local/bin
+$ install -Dm 644 -t ~/.local/share/man/man1 ffs.1 pack.1 unpack.1
 ```
+
+If `~/.local/bin` is on your `PATH`, `man` will find the manpages
+there too.
 
 ## macOS
 
-Download the binaries and manpages, then install them in `/usr/local`:
+`ffs` doesn't support macOS, but `pack` and `unpack` do. Download the
+binaries and manpages, then install them in `/usr/local`, which is on
+macOS's default `PATH` and manpage path:
 
 ```shell-session
-$ for f in pack-macos-universal unpack-macos-universal pack.1 unpack.1; do
->   curl -fLO https://github.com/mgree/ffs/releases/download/latest/$f
+$ for f in pack unpack; do
+>   curl -fLo $f https://github.com/mgree/ffs/releases/latest/download/$f-macos-universal
+>   curl -fLO https://github.com/mgree/ffs/releases/latest/download/$f.1
 > done
 $ sudo install -d /usr/local/bin /usr/local/share/man/man1
-$ sudo install -m 755 pack-macos-universal /usr/local/bin/pack
-$ sudo install -m 755 unpack-macos-universal /usr/local/bin/unpack
+$ sudo install -m 755 pack unpack /usr/local/bin
 $ sudo install -m 644 pack.1 unpack.1 /usr/local/share/man/man1
 ```
 
 The binaries are universal, so they run on both Apple Silicon and
-Intel Macs. They aren't signed: if you download them with a browser instead of `curl`, macOS will refuse to
-run them until you clear the quarantine attribute with `xattr -d
-com.apple.quarantine pack unpack`.
+Intel Macs. They aren't signed: if you download them with a browser
+instead of `curl`, macOS will refuse to run them until you clear the
+quarantine attribute with `xattr -d com.apple.quarantine pack unpack`.
 
-## Source installations
+# From crates.io
 
-Building `pack` and `unpack` only needs a Rust compiler (1.88 or
-newer). This is also the way to go on platforms without a release
-binary. From a clone of the repository:
+All three tools are written in Rust; with a Rust compiler (1.88 or
+newer), you can install them from [crates.io](https://crates.io):
 
 ```shell-session
+$ cargo install ffs                   # Linux only
+$ cargo install ffs-pack ffs-unpack   # installs `pack` and `unpack`
+```
+
+Building them doesn't need any FUSE libraries or headers, though
+running `ffs` needs FUSE (see above). Note the crate names: `pack`
+and `unpack` on crates.io are unrelated projects.
+
+`cargo install` puts the binaries in `~/.cargo/bin`, but doesn't
+install manpages; you can download them from a release (see above).
+
+# From source
+
+To build the newest version from a clone of the repository:
+
+```shell-session
+$ git clone https://github.com/mgree/ffs
+$ cd ffs
+$ cargo install --path ffs            # Linux only
 $ cargo install --path pack
 $ cargo install --path unpack
 ```
 
-`cargo install` puts the binaries in `~/.cargo/bin`. To install the
-manpages on Linux:
+To install the manpages on Linux:
 
 ```shell-session
-$ install -Dm 644 -t ~/.local/share/man/man1 man/pack.1 man/unpack.1
+$ install -Dm 644 -t ~/.local/share/man/man1 man/ffs.1 man/pack.1 man/unpack.1
 ```
 
 On macOS:
@@ -120,9 +109,6 @@ On macOS:
 $ sudo install -d /usr/local/share/man/man1
 $ sudo install -m 644 man/pack.1 man/unpack.1 /usr/local/share/man/man1
 ```
-
-Don't run `cargo install pack` or `cargo install unpack`: those names
-on crates.io belong to unrelated projects.
 
 # Shell completions
 

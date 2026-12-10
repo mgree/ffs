@@ -2,6 +2,7 @@ theme: jekyll-theme-tactile
 repository: mgree/ffs
 github:
   public: true
-  release_url: https://github.com/mgree/ffs/releases/download/latest
+  # the newest numbered release
+  release_url: https://github.com/mgree/ffs/releases/latest/download
 exclude:
   - Gemfile

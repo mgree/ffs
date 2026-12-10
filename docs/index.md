@@ -133,18 +133,27 @@ read more about them in [the `pack` manpage](pack.1.html) and [the
 
 ffs runs on Linux, and you need [FUSE](https://github.com/libfuse/libfuse)
 to use it. `pack` and `unpack` don't need anything else. Each is a
-single executable; these are the [latest development
-builds](https://github.com/mgree/ffs/releases/tag/latest):
+single executable from the [newest
+release](https://github.com/mgree/ffs/releases/latest):
 
  - ffs: [Linux (x86-64)]({{ site.github.release_url }}/ffs-linux-x86_64), [Linux (ARM)]({{ site.github.release_url }}/ffs-linux-aarch64)
  - pack: [Linux (x86-64)]({{ site.github.release_url }}/pack-linux-x86_64), [Linux (ARM)]({{ site.github.release_url }}/pack-linux-aarch64), [macOS]({{ site.github.release_url }}/pack-macos-universal)
  - unpack: [Linux (x86-64)]({{ site.github.release_url }}/unpack-linux-x86_64), [Linux (ARM)]({{ site.github.release_url }}/unpack-linux-aarch64), [macOS]({{ site.github.release_url }}/unpack-macos-universal)
 
+You can also install them from crates.io:
+
+```shell-session
+$ cargo install ffs                   # Linux only
+$ cargo install ffs-pack ffs-unpack   # installs `pack` and `unpack`
+```
+
 See the [installation
 instructions](https://github.com/mgree/ffs/blob/main/INSTALL.md) for
 details, including manpages. See the [release
-page](https://github.com/mgree/ffs/releases) for particular releases;
-the current version is 0.1.2. You can also build all three from
+page](https://github.com/mgree/ffs/releases) for particular releases
+and the [latest development
+builds](https://github.com/mgree/ffs/releases/tag/latest); the current
+version is 0.2.0. You can also build all three from
 [source](https://github.com/mgree/ffs).
 
 # Learn more
