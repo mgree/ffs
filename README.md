@@ -89,3 +89,7 @@ The `pack`/`unpack` tools in this repository work differently: they turn
 filesystems into semi-structured data (`pack`) and semi-structured data into
 files (`unpack`). These tools should work on any POSIX platform, and are
 currently in a prerelease/beta state.
+# License
+
+`ffs`, `pack`, and `unpack` are licensed under the [GNU General Public
+License](LICENSE), version 3 or (at your option) any later version.

@@ -1,5 +1,45 @@
 # ffs - Changelog
 
+## Unreleased
+
+* New `pack` and `unpack` tools (beta): `unpack` turns semi-structured
+  data into files, and `pack` turns files back into data. They don't
+  need FUSE, and build on Linux and macOS.
+* Lazy loading is now the default: ffs loads data as it's accessed,
+  instead of building the whole filesystem on startup. `--eager`
+  restores the old behavior.
+* Empty input files are read as empty data instead of failing to
+  parse. `--strict` turns this off (empty JSON files aren't valid JSON).
+* Support `RENAME_NOREPLACE` and `RENAME_EXCHANGE` (e.g., `mv
+  --exchange`). Other rename flags are rejected with `EINVAL`.
+* `--pretty` overrides `--no-output` and `--quiet`, rather than
+  conflicting with them.
+* Fix `--debug`, which printed nothing for `ffs` and `unpack`. Fix
+  `unpack` and shared code hiding their own warnings and errors.
+* Only color log output when STDERR is a terminal.
+* Fix broken TOML output.
+* Fix `--munge` help text, which disagreed with the actual default.
+* Fix `pack` treating every empty directory as a list.
+* Order list entries by their numeric index, with no size limit:
+  `pack` no longer panics on huge indices, and `ffs --unpadded` saves
+  `10` after `2`, not before.
+* `ffs` now only supports Linux. `--keep-macos-xattr` moves to `pack`.
+* Upgrade to fuser 0.19 and clap 4; move to the Rust 2024 edition.
+* License clarified as GPL-3.0-or-later.
+* Reorganize as a Cargo workspace: `ffs`, `pack`, `unpack`, and a
+  shared `nodelike` library.
+* Prerelease builds (the `latest` release) of `ffs` for Linux, and of
+  `pack`/`unpack` for Linux and macOS, along with all three manpages.
+* Building `ffs` no longer needs `libfuse-dev` or `pkg-config`; running
+  it still needs FUSE.
+* New manpages for `pack` and `unpack`. Shell completions and the `ffs`
+  manpage brought up to date. CI now checks that generated files stay
+  current, along with formatting and clippy.
+* Workload benchmarks, which time operations inside the mount.
+* Improvements/bugfixes in regression tests: poll for mounts, unmounts,
+  and exits instead of sleeping; better tool detection and failure
+  reporting.
+
 ## 0.1.2 - 2021-09-26
 
 * Handle failed mounts better, with an appropriate message and error

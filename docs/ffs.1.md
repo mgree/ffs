@@ -1,4 +1,4 @@
-% FFS(1) Version 0.1.2 | File Filesystem Documentation
+% FFS(1) Version 0.2.0 | File Filesystem Documentation
 % Michael Greenberg
 
 # NAME
@@ -62,6 +62,12 @@ installed on your system to use *ffs*.
 
 : Mounted filesystem will be readonly
 
+--strict
+
+: Strictly conform to format specifications. By default, an empty
+  input file is read as empty data; with *--strict*, an empty JSON
+  file is a parse error.
+
 --time
 
 : Emit timing information on stderr in an 'event,time' format; time is in nanoseconds
@@ -74,10 +80,6 @@ installed on your system to use *ffs*.
 --no-xattr
 
 : Don't use extended attributes to track metadata (see *man xattr*)
-
---keep-macos-xattr
-
-: Include ._* extended attribute/resource fork files on macOS.
 
 -h, --help
 
@@ -141,8 +143,8 @@ where the mountpoint *FILE* will be created (and removed) by ffs.
 
 --completions *SHELL*
 
-: Generate shell completions (and exits) [possible values: bash, fish,
-  zsh]
+: Generate shell completions (and exits) [possible values: bash,
+  elvish, fish, powershell, zsh]
 
 -s, --source *SOURCE_FORMAT*
 
@@ -246,8 +248,8 @@ RUST_LOG
 : Configures tracing output. Use the format *key*=*level*, where *key*
   should probably be *ffs* and *level* should be one of *error*,
   *warn*, *info*, *debug*, or *trace*. The default is
-  *ffs=warn*. Setting *-q* turns off all output; setting *-d* sets
-  *ffs=debug*. To get more information from FUSE bindings, add *fuser*, e.g., 
+  *ffs=warn,nodelike=warn*. Setting *-q* turns off all output; setting
+  *-d* sets *ffs=debug,nodelike=debug*. To get more information from FUSE bindings, add *fuser*, e.g., 
   *ffs=debug,fuser=info*.
 
 # EXIT STATUS
@@ -359,13 +361,12 @@ a  a1  b
 
 # SEE ALSO
 
-attr(1), fuse(4), fusermount(3), getfattr(1), mount(8), setfattr(1), umount(8), xattr(1)
+attr(1), fuse(4), fusermount(3), getfattr(1), mount(8), pack(1), setfattr(1), umount(8), unpack(1), xattr(1)
 
 To learn more about FUSE (Filesystem in Userspace), check out libfuse
-(Linux)
-[https://github.com/libfuse/libfuse](https://github.com/libfuse/libfuse)
-and macFUSE (macOS)
-[https://osxfuse.github.io/](https://osxfuse.github.io/).
+[https://github.com/libfuse/libfuse](https://github.com/libfuse/libfuse).
+
+To work with these files without FUSE, see pack(1) and unpack(1).
 
 # BUGS
 
@@ -374,4 +375,4 @@ See
 
 # LICENSE
 
-Copyright 2024 (c) Michael Greenberg. GPL-3.0 licensed.
+Copyright 2026 (c) Michael Greenberg. Licensed under the GPL, version 3 or (at your option) any later version.

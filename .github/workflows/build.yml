@@ -19,10 +19,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Install dependencies (FUSE)
-        run: |
-          sudo apt-get install fuse libfuse-dev pkg-config
-
       - name: Checkout code
         uses: actions/checkout@v7
 
@@ -36,10 +32,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Install dependencies (FUSE)
-        run: |
-          sudo apt-get install fuse libfuse-dev pkg-config
-
       - name: Checkout code
         uses: actions/checkout@v7
 
@@ -53,7 +45,7 @@ jobs:
       - name: Check Cargo.lock is up to date
         run: cargo metadata --locked --format-version 1 >/dev/null
 
-      - name: Regenerate completions and man page
+      - name: Regenerate completions and manpages
         run: |
           make -C completions
           make -B -C man
@@ -73,7 +65,7 @@ jobs:
     steps:
       - name: Install dependencies (FUSE, attr)
         run: |
-          sudo apt-get install fuse libfuse-dev pkg-config attr
+          sudo apt-get install fuse attr
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -121,7 +113,7 @@ jobs:
         run: |
           cargo build --verbose --release --bin pack
           cargo build --verbose --release --bin unpack
-          cargo test -p pack -p unpack -p nodelike
+          cargo test -p ffs-pack -p ffs-unpack -p ffs-nodelike
 
       - name: Integration tests for pack/unpack
         run: PATH="$PWD/target/release:$PATH" ./run_tests.sh
@@ -152,7 +144,7 @@ jobs:
       - name: Install dependencies (FUSE, attr)
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get install fuse libfuse-dev pkg-config attr
+            sudo apt-get install fuse attr
           else
             echo Unsupported RUNNER_OS=$RUNNER_OS
             exit 1
@@ -191,22 +183,31 @@ jobs:
     needs:
       - build-ffs
       - build-pack-unpack
+      - generated-files
     runs-on: ubuntu-latest
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' }}
     permissions:
       contents: write
 
     steps:
+      - name: Checkout code (for manpages)
+        uses: actions/checkout@v7
+
       - name: Download binaries
         uses: actions/download-artifact@v8
+        with:
+          path: artifacts
 
-      - name: Rename binaries
+      - name: Collect release files
         run: |
-          mkdir packunpack
-          mv packunpack.linux/pack   packunpack/pack.linux
-          mv packunpack.linux/unpack packunpack/unpack.linux
-          mv packunpack.macos/pack   packunpack/pack.macos
-          mv packunpack.macos/unpack packunpack/unpack.macos
+          mkdir release
+          cp artifacts/ffs/ffs                 release/ffs
+          cp artifacts/packunpack.linux/pack   release/pack.linux
+          cp artifacts/packunpack.linux/unpack release/unpack.linux
+          cp artifacts/packunpack.macos/pack   release/pack.macos
+          cp artifacts/packunpack.macos/unpack release/unpack.macos
+          cp man/ffs.1 man/pack.1 man/unpack.1 release/
+
       - name: Deploy 'latest' release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -215,4 +216,4 @@ jobs:
           gh release delete latest --cleanup-tag --yes || true
           gh release create latest --prerelease --target "$GITHUB_SHA" \
             --title "Latest development build" \
-            ffs/ffs packunpack/pack.* packunpack/unpack.*
+            release/*

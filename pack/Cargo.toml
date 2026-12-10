@@ -1,34 +1,25 @@
 [package]
-name = "pack"
-version = "0.1.2"
-license = "GPL-3.0"
+name = "ffs-pack"
 description = "turn filesystem trees into semi-structured data (like JSON)"
-readme = "../README.md"
-homepage = "https://mgree.github.io/ffs"
-repository = "https://github.com/mgree/ffs"
-keywords = ["data", "fuse", "json", "shell", "yaml"]
+keywords = ["data", "json", "shell", "toml", "yaml"]
 categories = ["command-line-utilities", "encoding", "filesystem"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
 
-exclude = [
-    ".github/*",
-    ".gitignore",
-    "binary/*",
-    "docs/*",
-    "man/*",
-    "json/*",
-    "run_tests.sh",
-    "tests/*",
-    "toml/*",
-    "yaml/*",
-]
+[[bin]]
+name = "pack"
+path = "src/main.rs"
 
 [dependencies]
 base64 = "0.23"
 clap = "4.6"
 clap_complete = "4.6"
 libc = "0.2"
-nodelike = { path = "../nodelike" }
+ffs-nodelike.workspace = true
 serde_json = "1.0"
 toml = "1.1"
 tracing = "0.1"

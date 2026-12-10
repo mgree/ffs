@@ -1,34 +1,25 @@
 [package]
-name = "unpack"
-version = "0.1.2"
-license = "GPL-3.0"
+name = "ffs-unpack"
 description = "unpack semi-structured data (like JSON) into filesystem trees, letting you work with modern formats using your familiar shell tools."
-readme = "../README.md"
-homepage = "https://mgree.github.io/ffs"
-repository = "https://github.com/mgree/ffs"
-keywords = ["data", "fuse", "json", "shell", "yaml"]
+keywords = ["data", "json", "shell", "toml", "yaml"]
 categories = ["command-line-utilities", "encoding", "filesystem"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
 
-exclude = [
-    ".github/*",
-    ".gitignore",
-    "binary/*",
-    "docs/*",
-    "man/*",
-    "json/*",
-    "run_tests.sh",
-    "tests/*",
-    "toml/*",
-    "yaml/*",
-]
+[[bin]]
+name = "unpack"
+path = "src/main.rs"
 
 [dependencies]
 base64 = "0.23"
 clap = "4.6"
 clap_complete = "4.6"
 libc = "0.2"
-nodelike = { path = "../nodelike" }
+ffs-nodelike.workspace = true
 regex = "1.12"
 serde_json = "1.0"
 toml = "1.1"

@@ -1,27 +1,18 @@
 [package]
-name = "nodelike"
-version = "0.1.2"
-license = "GPL-3.0"
+name = "ffs-nodelike"
 description = "a library offering a generic interface to semi-structured data (like JSON and YAML)."
-readme = "../README.md"
-homepage = "https://mgree.github.io/ffs"
-repository = "https://github.com/mgree/ffs"
-keywords = ["data", "fuse", "json", "shell", "yaml"]
-categories = ["command-line-utilities", "encoding", "filesystem"]
-edition = "2024"
+keywords = ["data", "json", "toml", "yaml"]
+categories = ["data-structures", "encoding"]
+version.workspace = true
+license.workspace = true
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
 
-exclude = [
-    ".github/*",
-    ".gitignore",
-    "binary/*",
-    "docs/*",
-    "man/*",
-    "json/*",
-    "run_tests.sh",
-    "tests/*",
-    "toml/*",
-    "yaml/*",
-]
+# the crate is `nodelike` in code and in log targets
+[lib]
+name = "nodelike"
 
 [dependencies]
 base64 = "0.23"
