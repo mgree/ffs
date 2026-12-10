@@ -1,14 +1,14 @@
 name: Main workflow
 
 on:
+  # every PR, including stacked PRs whose base isn't main
   pull_request:
-    branches:
-      - main
   push:
     branches:
     - main
   schedule:
     - cron: '5 11 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -139,6 +139,8 @@ jobs:
   benchmarks:
     needs: build-ffs
     runs-on: ubuntu-latest
+    # benchmarks are slow, so only run them nightly (or by hand)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
     steps:
       - name: Install dependencies (FUSE, attr)
@@ -178,6 +180,28 @@ jobs:
         with:
           name: benchmarks.linux
           path: data
+
+  # The one check that branch protection requires: it passes only if every
+  # job it needs passed (or was skipped), so adding a job here is enough to
+  # make it required. `always()` makes it run (and fail) when a needed job
+  # fails; otherwise it would be skipped, which counts as passing.
+  ci-ok:
+    needs:
+      - lint
+      - generated-files
+      - build-ffs
+      - build-pack-unpack
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check that every needed job passed
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          exit 1
 
   prerelease:
     needs:
