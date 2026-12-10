@@ -10,7 +10,28 @@ on:
   schedule:
     - cron: '5 11 * * *'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install dependencies (FUSE)
+        run: |
+          sudo apt-get install fuse libfuse-dev pkg-config
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
   build-ffs:
     runs-on: ubuntu-latest
 
@@ -20,7 +41,7 @@ jobs:
           sudo apt-get install fuse libfuse-dev pkg-config attr
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Build ffs/pack/unpack and run unit tests
         run: |
@@ -31,7 +52,7 @@ jobs:
         run: PATH="$PWD/target/release:$PATH" ./run_tests.sh
 
       - name: Upload Linux release build
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ffs
           path: |
@@ -59,7 +80,7 @@ jobs:
             exit 1
           fi
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Build ffs/pack/unpack and run unit tests
         run: |
@@ -71,7 +92,7 @@ jobs:
         run: PATH="$PWD/target/release:$PATH" ./run_tests.sh
 
       - name: Upload macOS release build
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         if: contains(matrix.os, 'macos')
         with:
           name: packunpack.macos
@@ -80,7 +101,7 @@ jobs:
               target/release/unpack
 
       - name: Upload Linux release build
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         if: contains(matrix.os, 'ubuntu')
         with:
           name: packunpack.linux
@@ -103,7 +124,7 @@ jobs:
           fi
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download binaries
         uses: actions/download-artifact@v8
@@ -126,7 +147,7 @@ jobs:
           done
 
       - name: Upload Linux benchmark data
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: benchmarks.linux
           path: data
@@ -136,7 +157,9 @@ jobs:
       - build-ffs
       - build-pack-unpack
     runs-on: ubuntu-latest
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' }}
+    permissions:
+      contents: write
 
     steps:
       - name: Download binaries
@@ -150,13 +173,11 @@ jobs:
           mv packunpack.macos/pack   packunpack/pack.macos
           mv packunpack.macos/unpack packunpack/unpack.macos
       - name: Deploy 'latest' release
-        uses: marvinpinto/action-automatic-releases@latest
-        with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          automatic_release_tag: "latest"
-          prerelease: true
-          title: "Latest development build"
-          files: |
-            ffs/ffs
-            packunpack/pack.*
-            packunpack/unpack.*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest --prerelease --target "$GITHUB_SHA" \
+            --title "Latest development build" \
+            ffs/ffs packunpack/pack.* packunpack/unpack.*
