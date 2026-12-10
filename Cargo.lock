@@ -362,7 +362,6 @@ dependencies = [
  "clap_complete",
  "libc",
  "nodelike",
- "regex",
  "serde_json",
  "toml",
  "tracing",
