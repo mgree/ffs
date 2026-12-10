@@ -18,7 +18,7 @@ fn ffs_cli() -> Command {
     nodelike::config::cli_base("ffs")
         .version(env!("CARGO_PKG_VERSION"))
         .author(env!("CARGO_PKG_AUTHORS"))
-        .about("file fileystem")
+        .about("the file filesystem")
         .arg(
             Arg::new("EAGER")
                 .help("Eagerly load data on startup (data is lazily loaded by default)")
