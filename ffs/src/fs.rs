@@ -16,6 +16,7 @@ use fuser::{
 use tracing::{debug, error, info, instrument, warn};
 
 use nodelike::config::{Config, ERROR_STATUS_FUSE, Munge, Output};
+use nodelike::list_index::ListIndex;
 use nodelike::time_ns;
 use nodelike::{Format, Node, Nodelike, Typ, json, toml, yaml};
 
@@ -434,7 +435,8 @@ impl<V: Nodelike> FSState<V> {
             Entry::Directory(DirType::List, files) => {
                 let mut entries = Vec::with_capacity(files.len());
                 let mut files = files.iter().collect::<Vec<_>>();
-                files.sort_unstable_by(|(name1, _), (name2, _)| name1.cmp(name2));
+                // ordered by the numbers at the start of their names; see `ListIndex`
+                files.sort_by_cached_key(|(name, _)| (ListIndex::of(name), name.to_string()));
                 for (name, DirEntry { inum, .. }) in files.iter() {
                     if self.config.ignored_file(name) {
                         warn!("skipping ignored file '{name}'");
@@ -497,7 +499,8 @@ impl<V: Nodelike> FSState<V> {
                     .iter()
                     .map(|(name, entry)| (name.clone(), entry.inum))
                     .collect::<Vec<_>>();
-                files.sort_unstable_by(|(name1, _), (name2, _)| name1.cmp(name2));
+                // ordered by the numbers at the start of their names; see `ListIndex`
+                files.sort_by_cached_key(|(name, _)| (ListIndex::of(name), name.to_string()));
                 for (name, inum) in files {
                     if self.config.ignored_file(&name) {
                         warn!("skipping ignored file '{name}'");
