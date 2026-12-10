@@ -14,7 +14,7 @@ use fuser::MountOption;
 mod fs;
 use fs::FS;
 
-pub fn ffs_cli() -> Command {
+fn ffs_cli() -> Command {
     nodelike::config::cli_base("ffs")
         .version(env!("CARGO_PKG_VERSION"))
         .author(env!("CARGO_PKG_AUTHORS"))
@@ -145,7 +145,7 @@ pub fn ffs_cli() -> Command {
 
 /// Parses arguments from `std::env::Args`, via `cli::app().get_matches()`
 pub fn config_from_ffs_args() -> Config {
-    let (mut config, args) = Config::from_cli(ffs_cli);
+    let (mut config, args) = Config::from_cli(ffs_cli());
 
     // simple flags
     config.eager = args.get_flag("EAGER");

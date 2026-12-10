@@ -23,7 +23,7 @@ _ffs() {
 
     case "${cmd}" in
         ffs)
-            opts="-q -d -u -g -o -i -s -t -m -h -V --completions --quiet --time --debug --eager --uid --gid --mode --dirmode --exact --no-xattr --keep-macos-xattr --munge --unpadded --readonly --output --no-output --in-place --source --target --pretty --mount --new --help --version [INPUT]"
+            opts="-q -d -u -g -o -i -s -t -m -h -V --completions --quiet --time --debug --no-xattr --munge --exact --strict --eager --uid --gid --mode --dirmode --unpadded --readonly --output --no-output --in-place --source --target --pretty --mount --new --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -31,6 +31,10 @@ _ffs() {
             case "${prev}" in
                 --completions)
                     COMPREPLY=($(compgen -W "bash elvish fish powershell zsh" -- "${cur}"))
+                    return 0
+                    ;;
+                --munge)
+                    COMPREPLY=($(compgen -W "filter rename" -- "${cur}"))
                     return 0
                     ;;
                 --uid)
@@ -55,10 +59,6 @@ _ffs() {
                     ;;
                 --dirmode)
                     COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --munge)
-                    COMPREPLY=($(compgen -W "filter rename" -- "${cur}"))
                     return 0
                     ;;
                 --output)

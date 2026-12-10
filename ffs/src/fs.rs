@@ -533,7 +533,7 @@ impl<V: Nodelike> FSState<V> {
     }
 
     fn check_access(&self, req: &Request) -> bool {
-        req.uid() == 0 || req.uid() == self.config.uid
+        req.uid() == Some(0) || req.uid() == Some(self.config.uid)
     }
 
     /// Tries to synchronize the in-memory `FS` with its on-disk representation.
@@ -846,15 +846,15 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
 
                 // TODO actually use the bitflags
                 let mut mask = mask.bits();
-                if req.uid() == 0 {
+                if req.uid() == Some(0) {
                     // root only allowed to exec if one of the X bits is set
                     mask &= libc::X_OK;
                     mask -= mask & (mode >> 6);
                     mask -= mask & (mode >> 3);
                     mask -= mask & mode;
-                } else if req.uid() == state.config.uid {
+                } else if req.uid() == Some(state.config.uid) {
                     mask -= mask & (mode >> 6);
-                } else if req.gid() == state.config.gid {
+                } else if req.gid() == Some(state.config.gid) {
                     mask -= mask & (mode >> 3);
                 } else {
                     mask -= mask & mode;
@@ -961,6 +961,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _chgtime: Option<SystemTime>,
         _bkuptime: Option<SystemTime>,
         _flags: Option<fuser::BsdFileFlags>,
+        _kill_suid_gid: bool, // we never set SUID/SGID bits
         reply: ReplyAttr,
     ) {
         info!("called");
@@ -998,8 +999,8 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
 
             // gotta be a member of the target group!
             if let Some(gid) = gid {
-                let groups = groups_for(req.uid());
-                if req.uid() != 0 && !groups.contains(&gid) {
+                let groups = req.uid().map(groups_for).unwrap_or_default();
+                if req.uid() != Some(0) && !groups.contains(&gid) {
                     reply.error(Errno::EPERM);
                     return;
                 }
@@ -1015,15 +1016,15 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
 
             // non-root owner can only do noop uid changes
             if let Some(uid) = uid
-                && req.uid() != 0
-                && !(uid == inode.uid && req.uid() == inode.uid)
+                && req.uid() != Some(0)
+                && !(uid == inode.uid && req.uid() == Some(inode.uid))
             {
                 reply.error(Errno::EPERM);
                 return;
             }
 
             // only owner may change the group
-            if gid.is_some() && req.uid() != 0 && req.uid() != inode.uid {
+            if gid.is_some() && req.uid() != Some(0) && req.uid() != Some(inode.uid) {
                 reply.error(Errno::EPERM);
                 return;
             }
@@ -1352,6 +1353,8 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _mode: u32,
         _umask: u32,
         _flags: i32,
+        _kill_suid_gid: bool,
+        _owner: fuser::Owner,
         reply: ReplyCreate,
     ) {
         info!("called");
@@ -1369,6 +1372,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         mode: u32,
         _umask: u32,
         _rdev: u32,
+        owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         info!("called");
@@ -1431,7 +1435,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // allocate the inode (sets dirty bit)
-        let inum = state.fresh_inode(parent, entry, req.uid(), req.gid(), mode);
+        let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode);
 
         // update the parent
         // NB we can't get_mut the parent earlier due to borrowing restrictions
@@ -1465,6 +1469,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         name: &OsStr,
         mode: u32,
         _umask: u32,
+        owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         info!("called");
@@ -1511,7 +1516,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         let kind = FileType::Directory;
 
         // allocate the inode (sets dirty bit)
-        let inum = state.fresh_inode(parent, entry, req.uid(), req.gid(), mode);
+        let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode);
 
         // update the parent
         // NB we can't get_mut the parent earlier due to borrowing restrictions
@@ -1757,10 +1762,25 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         name: &OsStr,
         newparent: INodeNo,
         newname: &OsStr,
-        _flags: fuser::RenameFlags, // TODO 2021-06-14 support RENAME_ flags
+        flags: fuser::RenameFlags,
+        _owner: Option<fuser::Owner>,
         reply: ReplyEmpty,
     ) {
         info!("called");
+
+        use fuser::RenameFlags;
+        let noreplace = flags.contains(RenameFlags::RENAME_NOREPLACE);
+        let exchange = flags.contains(RenameFlags::RENAME_EXCHANGE);
+        // fuser requires EINVAL for flags we don't support. RENAME_WHITEOUT
+        // would need a character device, which we can't represent.
+        if !flags
+            .difference(RenameFlags::RENAME_NOREPLACE | RenameFlags::RENAME_EXCHANGE)
+            .is_empty()
+            || (noreplace && exchange)
+        {
+            reply.error(Errno::EINVAL);
+            return;
+        }
 
         let mut state = self.state.lock().unwrap();
 
@@ -1818,21 +1838,62 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             Ok(INode {
                 entry: Entry::Directory(_kind, files),
                 ..
-            }) => match files.get(tgt) {
-                Some(DirEntry { kind, inum, .. }) => {
-                    if src_kind != *kind {
-                        reply.error(Errno::ENOTDIR);
-                        return;
-                    }
-                    Some((*kind, *inum))
-                }
-                None => None,
-            },
+            }) => files
+                .get(tgt)
+                .map(|DirEntry { kind, inum, .. }| (*kind, *inum)),
             _ => {
                 reply.error(Errno::ENOENT);
                 return;
             }
         };
+
+        if noreplace && tgt_info.is_some() {
+            reply.error(Errno::EEXIST);
+            return;
+        }
+
+        if exchange {
+            let Some((tgt_kind, tgt_inum)) = tgt_info else {
+                reply.error(Errno::ENOENT);
+                return;
+            };
+
+            // swap what the two names point to; each name keeps its own
+            // original_name, since that belongs to the name, not the inode
+            for (dir, name, kind, inum) in [
+                (parent, src, tgt_kind, tgt_inum),
+                (newparent, tgt, src_kind, src_inum),
+            ] {
+                match state.get_mut(dir) {
+                    Ok(INode {
+                        entry: Entry::Directory(_kind, files),
+                        ..
+                    }) => {
+                        let entry = files.get_mut(name).expect("entry vanished");
+                        entry.kind = kind;
+                        entry.inum = inum;
+                    }
+                    _ => panic!("parent changed"),
+                }
+            }
+            for (inum, dir) in [(src_inum, newparent), (tgt_inum, parent)] {
+                match state.get_mut(inum) {
+                    Ok(inode) => inode.parent = dir,
+                    Err(_) => panic!("missing inode {inum} exchanged into {dir}"),
+                }
+            }
+
+            state.dirty = true;
+            reply.ok();
+            return;
+        }
+
+        if let Some((tgt_kind, _)) = tgt_info
+            && tgt_kind != src_kind
+        {
+            reply.error(Errno::ENOTDIR);
+            return;
+        }
 
         // if tgt exists and is a directory, make sure it's empty
         if let Some((FileType::Directory, tgt_inum)) = tgt_info {
@@ -2016,6 +2077,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _parent: INodeNo,
         _name: &OsStr,
         _link: &Path,
+        _owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         info!("called");
@@ -2038,7 +2100,14 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
     }
 
     #[instrument(level = "debug", skip(self, _req, reply))]
-    fn open(&self, _req: &Request, _ino: INodeNo, _flags: fuser::OpenFlags, reply: ReplyOpen) {
+    fn open(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        _flags: fuser::OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
         info!("called");
 
         // TODO 2021-06-16 access check?

@@ -32,6 +32,41 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  generated-files:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install dependencies (FUSE)
+        run: |
+          sudo apt-get install fuse libfuse-dev pkg-config
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install pandoc (version pinned in man/Makefile)
+        run: |
+          PANDOC_VERSION=$(make -s -C man pandoc-version)
+          DEB="$RUNNER_TEMP/pandoc.deb"
+          curl -fsSL -o "$DEB" "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-1-amd64.deb"
+          sudo dpkg -i "$DEB"
+
+      - name: Check Cargo.lock is up to date
+        run: cargo metadata --locked --format-version 1 >/dev/null
+
+      - name: Regenerate completions and man page
+        run: |
+          make -C completions
+          make -B -C man
+
+      - name: Check generated files are up to date
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff
+            echo "::error::Generated files are out of date: run 'make -C completions' and 'make -B -C man', then commit the result"
+            exit 1
+          fi
+
   build-ffs:
     runs-on: ubuntu-latest
 

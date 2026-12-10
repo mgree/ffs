@@ -16,8 +16,8 @@ _pack() {
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
 '--completions=[Generate shell completions (and exit)]:SHELL:(bash elvish fish powershell zsh)' \
-'--max-depth=[Maximum depth of filesystem traversal allowed for \`pack\`]:MAXDEPTH:_default' \
 '--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', and files with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
+'--max-depth=[Maximum depth of filesystem traversal allowed for \`pack\`]:MAXDEPTH:_default' \
 '-o+[Sets the output file for saving changes (defaults to stdout)]:OUTPUT:_default' \
 '--output=[Sets the output file for saving changes (defaults to stdout)]:OUTPUT:_default' \
 '-t+[Specify the target format explicitly (by default, automatically inferred from filename extension)]:TARGET_FORMAT:(json toml yaml)' \
@@ -27,11 +27,12 @@ _pack() {
 '--time[Emit timing information on stderr in an '\''event,time'\'' format; time is in nanoseconds]' \
 '-d[Give debug output on stderr]' \
 '--debug[Give debug output on stderr]' \
+'--no-xattr[Don'\''t use extended attributes to track metadata (see \`man xattr\`)]' \
 '--exact[Don'\''t add newlines to the end of values that don'\''t already have them (or strip them when loading)]' \
+'--strict[Strictly conform to format specifications (disables empty-file detection; empty JSON files will produce parse errors)]' \
 '-P[Never follow symbolic links. This is the default behaviour. \`pack\` will ignore all symbolic links.]' \
 '-L[Follow all symlinks. For safety, you can also specify a --max-depth value.]' \
 '--allow-symlink-escape[Allows pack to follow symlinks outside of the directory being packed.]' \
-'--no-xattr[Don'\''t use extended attributes to track metadata (see \`man xattr\`)]' \
 '--keep-macos-xattr[Include ._* extended attribute/resource fork files on macOS]' \
 '--no-output[Disables output of filesystem (normally on stdout)]' \
 '--pretty[Pretty-print output (may increase size)]' \

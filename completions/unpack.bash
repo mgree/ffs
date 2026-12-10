@@ -23,7 +23,7 @@ _unpack() {
 
     case "${cmd}" in
         unpack)
-            opts="-q -d -t -i -h -V --completions --quiet --time --debug --exact --no-xattr --munge --unpadded --type --into --help --version [INPUT]"
+            opts="-q -d -t -i -h -V --completions --quiet --time --debug --no-xattr --munge --exact --strict --unpadded --type --into --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
