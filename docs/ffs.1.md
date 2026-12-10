@@ -206,11 +206,13 @@ list
 
 : Mapped to a **directory**. List directories will have numerically
   named elements, starting from 0. Filenames will be padded with zeros
-  to ensure proper sorting; use *--unpadded* to disable padding. While
-  mounted, you are free to use whatever filenames you like in a list
-  directory. When list directories are saved, filenames are ignored
-  and the sorted order of the files (in the current locale) will be
-  used to determine the list order.
+  so that tools like *ls* list them in order; use *--unpadded* to
+  disable padding. While mounted, you are free to use whatever
+  filenames you like in a list directory. When list directories are
+  saved, the elements are ordered by the integer at the start of each
+  name (numerically, so *10* comes after *9*), with ties broken by
+  name; names that don't start with an integer come last. Otherwise,
+  the names themselves are ignored.
 
 named
 
