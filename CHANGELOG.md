@@ -25,6 +25,7 @@
   `10` after `2`, not before.
 * `ffs` now only supports Linux. `--keep-macos-xattr` moves to `pack`.
 * Upgrade to fuser 0.19 and clap 4; move to the Rust 2024 edition.
+  Building now needs Rust 1.88 or newer.
 * License clarified as GPL-3.0-or-later.
 * Reorganize as a Cargo workspace: `ffs`, `pack`, `unpack`, and a
   shared `nodelike` library.

@@ -9,6 +9,8 @@ readme = "README.md"
 homepage = "https://mgree.github.io/ffs"
 repository = "https://github.com/mgree/ffs"
 edition = "2024"
+# if let chains need 1.88; CI checks this with the msrv job
+rust-version = "1.88"
 
 [workspace.dependencies]
 # keep the version in step with workspace.package.version: crates.io needs one

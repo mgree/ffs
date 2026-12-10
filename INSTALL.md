@@ -30,8 +30,9 @@ $ install -Dm 644 ffs.1 ~/.local/share/man/man1/ffs.1
 ## Source installations
 
 You can also install it from source. `ffs` is written in Rust, so
-you'll need to have a Rust compiler to hand; building it doesn't need
-any FUSE libraries or headers. To build the latest version:
+you'll need to have a Rust compiler (1.88 or newer) to hand; building
+it doesn't need any FUSE libraries or headers. To build the latest
+version:
 
 ```shell-session
 $ git clone https://github.com/mgree/ffs
@@ -97,8 +98,9 @@ com.apple.quarantine pack unpack`.
 
 ## Source installations
 
-Building `pack` and `unpack` only needs a Rust compiler. This is also
-the way to go on platforms without a release binary. From a clone of the repository:
+Building `pack` and `unpack` only needs a Rust compiler (1.88 or
+newer). This is also the way to go on platforms without a release
+binary. From a clone of the repository:
 
 ```shell-session
 $ cargo install --path pack
