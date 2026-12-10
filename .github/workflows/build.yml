@@ -181,6 +181,28 @@ jobs:
           name: benchmarks.linux
           path: data
 
+  # The one check that branch protection requires: it passes only if every
+  # job it needs passed (or was skipped), so adding a job here is enough to
+  # make it required. `always()` makes it run (and fail) when a needed job
+  # fails; otherwise it would be skipped, which counts as passing.
+  ci-ok:
+    needs:
+      - lint
+      - generated-files
+      - build-ffs
+      - build-pack-unpack
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check that every needed job passed
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          exit 1
+
   prerelease:
     needs:
       - build-ffs
