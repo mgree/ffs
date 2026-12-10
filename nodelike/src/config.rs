@@ -175,29 +175,31 @@ pub enum Symlink {
 }
 
 impl Config {
-    pub fn from_cli<F: Fn() -> Command>(gen_cli: F) -> (Self, ArgMatches) {
-        let args = gen_cli().get_matches_mut();
+    pub fn from_cli(mut cmd: Command) -> (Self, ArgMatches) {
+        let args = cmd.get_matches_mut();
+        let name = cmd.get_name().to_string();
         let mut config = Config::default();
 
         // TODO 2021-07-06 good candidate for a subcommand
         if let Some(generator) = args.get_one::<Shell>("SHELL").copied() {
-            let mut cmd = gen_cli();
-            let name = cmd.get_name().to_string();
             generate(generator, &mut cmd, name, &mut std::io::stdout());
             std::process::exit(0);
         }
 
         if !args.get_flag("QUIET") {
-            let filter_layer = EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_e| {
-                    if args.get_flag("DEBUG") {
-                        EnvFilter::new("pack=debug")
-                    } else {
-                        EnvFilter::new("pack=warn")
-                    }
-                })
-                .add_directive("ffs::config=warn".parse().unwrap());
-            let fmt_layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+            // the command name doubles as the binary's crate name (ffs, pack, unpack)
+            let filter_layer = EnvFilter::try_from_default_env().unwrap_or_else(|_e| {
+                let level = if args.get_flag("DEBUG") {
+                    "debug"
+                } else {
+                    "warn"
+                };
+                EnvFilter::new(format!("{name}={level},nodelike={level}"))
+            });
+            // color only on a terminal, so redirected logs are plain text
+            let fmt_layer = tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()));
             tracing_subscriber::registry()
                 .with(filter_layer)
                 .with(fmt_layer)

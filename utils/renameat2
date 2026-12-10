@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# renameat2 noreplace|exchange SRC DST
+# Calls renameat2(2) with the given flag. On failure, prints the errno name
+# (e.g., EEXIST) to stderr and exits 1.
+import ctypes, errno, os, sys
+
+FLAGS = {"noreplace": 1, "exchange": 2}  # RENAME_NOREPLACE, RENAME_EXCHANGE
+AT_FDCWD = -100
+
+if len(sys.argv) != 4 or sys.argv[1] not in FLAGS:
+    sys.exit("usage: renameat2 noreplace|exchange SRC DST")
+
+libc = ctypes.CDLL(None, use_errno=True)
+src, dst = (os.fsencode(p) for p in sys.argv[2:])
+if libc.renameat2(AT_FDCWD, src, AT_FDCWD, dst, FLAGS[sys.argv[1]]) != 0:
+    print(errno.errorcode[ctypes.get_errno()], file=sys.stderr)
+    sys.exit(1)

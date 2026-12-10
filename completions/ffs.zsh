@@ -16,13 +16,13 @@ _ffs() {
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
 '--completions=[Generate shell completions (and exit)]:SHELL:(bash elvish fish powershell zsh)' \
+'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', and files with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
 '-u+[Sets the user id of the generated filesystem (defaults to current effective user id)]:UID:_default' \
 '--uid=[Sets the user id of the generated filesystem (defaults to current effective user id)]:UID:_default' \
 '-g+[Sets the group id of the generated filesystem (defaults to current effective group id)]:GID:_default' \
 '--gid=[Sets the group id of the generated filesystem (defaults to current effective group id)]:GID:_default' \
 '--mode=[Sets the default mode of files (parsed as octal)]:FILEMODE:_default' \
 '--dirmode=[Sets the default mode of directories (parsed as octal; if unspecified, directories will have FILEMODE with execute bits set when read bits are set)]:DIRMODE:_default' \
-'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', and files with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
 '-o+[Sets the output file for saving changes (defaults to stdout)]:OUTPUT:_default' \
 '--output=[Sets the output file for saving changes (defaults to stdout)]:OUTPUT:_default' \
 '-s+[Specify the source format explicitly (by default, automatically inferred from filename extension)]:SOURCE_FORMAT:(json toml yaml)' \
@@ -37,10 +37,10 @@ _ffs() {
 '--time[Emit timing information on stderr in an '\''event,time'\'' format; time is in nanoseconds]' \
 '-d[Give debug output on stderr]' \
 '--debug[Give debug output on stderr]' \
-'--eager[Eagerly load data on startup (data is lazily loaded by default)]' \
-'--exact[Don'\''t add newlines to the end of values that don'\''t already have them (or strip them when loading)]' \
 '--no-xattr[Don'\''t use extended attributes to track metadata (see \`man xattr\`)]' \
-'--keep-macos-xattr[Include ._* extended attribute/resource fork files on macOS]' \
+'--exact[Don'\''t add newlines to the end of values that don'\''t already have them (or strip them when loading)]' \
+'--strict[Strictly conform to format specifications (disables empty-file detection; empty JSON files will produce parse errors)]' \
+'--eager[Eagerly load data on startup (data is lazily loaded by default)]' \
 '--unpadded[Don'\''t pad the numeric names of list elements with zeroes; will not sort properly]' \
 '--readonly[Mounted filesystem will be readonly]' \
 '--no-output[Disables output of filesystem (normally on stdout)]' \

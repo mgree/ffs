@@ -11,7 +11,7 @@ use nodelike::config::{
 };
 use nodelike::{Format, Node, Nodelike, ParseFormatError, Typ, json, toml, yaml};
 
-pub fn unpack_cli() -> Command {
+fn unpack_cli() -> Command {
     nodelike::config::cli_base("unpack")
         .version(env!("CARGO_PKG_VERSION"))
         .author(env!("CARGO_PKG_AUTHORS"))
@@ -46,7 +46,7 @@ pub fn unpack_cli() -> Command {
 }
 
 pub fn config_from_unpack_args() -> Config {
-    let (mut config, args) = Config::from_cli(unpack_cli);
+    let (mut config, args) = Config::from_cli(unpack_cli());
 
     // simple flags
     config.pad_element_names = !args.get_flag("UNPADDED");

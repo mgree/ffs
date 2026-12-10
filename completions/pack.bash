@@ -23,7 +23,7 @@ _pack() {
 
     case "${cmd}" in
         pack)
-            opts="-q -d -P -L -o -t -h -V --completions --quiet --time --debug --exact --max-depth --allow-symlink-escape --no-xattr --keep-macos-xattr --munge --output --no-output --target --pretty --help --version [INPUT]"
+            opts="-q -d -P -L -o -t -h -V --completions --quiet --time --debug --no-xattr --munge --exact --strict --max-depth --allow-symlink-escape --keep-macos-xattr --output --no-output --target --pretty --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -33,12 +33,12 @@ _pack() {
                     COMPREPLY=($(compgen -W "bash elvish fish powershell zsh" -- "${cur}"))
                     return 0
                     ;;
-                --max-depth)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
                 --munge)
                     COMPREPLY=($(compgen -W "filter rename" -- "${cur}"))
+                    return 0
+                    ;;
+                --max-depth)
+                    COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
                 --output)

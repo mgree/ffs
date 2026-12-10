@@ -26,8 +26,9 @@ _unpack() {
 '--time[Emit timing information on stderr in an '\''event,time'\'' format; time is in nanoseconds]' \
 '-d[Give debug output on stderr]' \
 '--debug[Give debug output on stderr]' \
-'--exact[Don'\''t add newlines to the end of values that don'\''t already have them (or strip them when loading)]' \
 '--no-xattr[Don'\''t use extended attributes to track metadata (see \`man xattr\`)]' \
+'--exact[Don'\''t add newlines to the end of values that don'\''t already have them (or strip them when loading)]' \
+'--strict[Strictly conform to format specifications (disables empty-file detection; empty JSON files will produce parse errors)]' \
 '--unpadded[Don'\''t pad the numeric names of list elements with zeroes; will not sort properly]' \
 '-h[Print help]' \
 '--help[Print help]' \

@@ -33,7 +33,7 @@ use nodelike::time_ns;
 use nodelike::toml::Value as TomlValue;
 use nodelike::yaml::Value as YamlValue;
 
-pub fn pack_cli() -> Command {
+fn pack_cli() -> Command {
     nodelike::config::cli_base("pack")
         .version(env!("CARGO_PKG_VERSION"))
         .author(env!("CARGO_PKG_AUTHORS"))
@@ -109,7 +109,7 @@ pub fn pack_cli() -> Command {
 }
 
 pub fn config_from_pack_args() -> Config {
-    let (mut config, args) = Config::from_cli(pack_cli);
+    let (mut config, args) = Config::from_cli(pack_cli());
 
     // simple flags
     config.allow_symlink_escape = args.get_flag("ALLOW_SYMLINK_ESCAPE");
