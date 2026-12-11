@@ -28,6 +28,23 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # build with the oldest Rust we claim to support (rust-version in Cargo.toml)
+  msrv:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install the minimum supported Rust
+        run: |
+          MSRV=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')
+          echo "MSRV=$MSRV" >>"$GITHUB_ENV"
+          rustup toolchain install "$MSRV" --profile minimal
+
+      - name: Build with the minimum supported Rust
+        run: cargo +"$MSRV" build --workspace --all-targets --locked
+
   generated-files:
     runs-on: ubuntu-latest
 
@@ -228,6 +245,7 @@ jobs:
   ci-ok:
     needs:
       - lint
+      - msrv
       - generated-files
       - build-ffs
       - build-pack-unpack
