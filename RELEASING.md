@@ -29,23 +29,3 @@ an existing release.
    $ git push origin vVERSION
    ```
 4. Approve the `release` environment when the job asks.
-
-## One-time setup
-
-- **The `release` environment:** in the repository's settings, under
-  Environments, create `release` and add yourself as a required
-  reviewer. (Without that, GitHub creates the environment the first
-  time the job runs, with no protection.)
-- **Trusted publishing:** on crates.io, in each crate's settings, add
-  a trusted publisher for GitHub: repository `mgree/ffs`, workflow
-  `build.yml`, environment `release`. The job then gets a short-lived
-  token from crates.io, so there's no API token to store.
-- **New crates:** crates.io only allows trusted publishing for crates
-  that already exist, so publish a new crate by hand the first time:
-  ```shell-session
-  $ cargo publish --workspace --dry-run
-  $ cargo publish --workspace
-  ```
-  Do this from the commit you're about to tag, set up trusted
-  publishing, then push the tag; the job will skip the crates that
-  are already published.
