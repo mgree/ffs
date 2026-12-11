@@ -136,9 +136,9 @@ to use it. `pack` and `unpack` don't need anything else. Each is a
 single executable; these are the [latest development
 builds](https://github.com/mgree/ffs/releases/tag/latest):
 
- - ffs: [Linux]({{ site.github.ffs_url }})
- - pack: [Linux]({{ site.github.pack_linux_url }}), [macOS (Apple Silicon)]({{ site.github.pack_macos_url }})
- - unpack: [Linux]({{ site.github.unpack_linux_url }}), [macOS (Apple Silicon)]({{ site.github.unpack_macos_url }})
+ - ffs: [Linux (x86-64)]({{ site.github.release_url }}/ffs-linux-x86_64), [Linux (ARM)]({{ site.github.release_url }}/ffs-linux-aarch64)
+ - pack: [Linux (x86-64)]({{ site.github.release_url }}/pack-linux-x86_64), [Linux (ARM)]({{ site.github.release_url }}/pack-linux-aarch64), [macOS]({{ site.github.release_url }}/pack-macos-universal)
+ - unpack: [Linux (x86-64)]({{ site.github.release_url }}/unpack-linux-x86_64), [Linux (ARM)]({{ site.github.release_url }}/unpack-linux-aarch64), [macOS]({{ site.github.release_url }}/unpack-macos-universal)
 
 See the [installation
 instructions](https://github.com/mgree/ffs/blob/main/INSTALL.md) for
