@@ -1,7 +1,10 @@
 # ffs - Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-10
 
+* Published on crates.io as `ffs`, `ffs-pack`, and `ffs-unpack` (which
+  install `pack` and `unpack`), along with the shared `ffs-nodelike`
+  library.
 * New `pack` and `unpack` tools (beta): `unpack` turns semi-structured
   data into files, and `pack` turns files back into data. They don't
   need FUSE, and build on Linux and macOS.
@@ -33,7 +36,8 @@
   Linux, and of `pack`/`unpack` for x86-64 and ARM Linux and macOS
   (universal binaries, for Apple Silicon and Intel), along with all
   three manpages. Release files are named `TOOL-OS-ARCH`, e.g.,
-  `pack-linux-aarch64`.
+  `pack-linux-aarch64`. Releases also include `SHA256SUMS` and a
+  tarball of the integration tests.
 * Building `ffs` no longer needs `libfuse-dev` or `pkg-config`; running
   it still needs FUSE.
 * New manpages for `pack` and `unpack`. Shell completions and the `ffs`
