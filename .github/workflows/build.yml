@@ -60,7 +60,16 @@ jobs:
           fi
 
   build-ffs:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: ubuntu-26.04-arm
+            platform: linux-aarch64
+
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Install dependencies (FUSE, attr)
@@ -70,7 +79,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Build ffs/pack/unpack and run unit tests
+      - name: Build ffs and run unit tests
         run: |
           cargo build --verbose --release --bin ffs
           cargo test -p ffs
@@ -78,63 +87,91 @@ jobs:
       - name: Integration tests for ffs
         run: PATH="$PWD/target/release:$PATH" ./run_tests.sh
 
-      - name: Upload Linux release build
+      - name: Upload release build
         uses: actions/upload-artifact@v7
         with:
-          name: ffs
-          path: |
-              target/release/ffs
+          name: ffs-${{ matrix.platform }}
+          path: target/release/ffs
 
   build-pack-unpack:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: ubuntu-26.04-arm
+            platform: linux-aarch64
+          - os: macos-latest
+            platform: macos-universal
 
     runs-on: ${{ matrix.os }}
 
     steps:
-      - name: Install dependencies (FUSE, attr)
+      - name: Install dependencies (attr)
+        if: runner.os == 'Linux'
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get install attr
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            brew install tree # for debugging
-          else
-            echo Unsupported RUNNER_OS=$RUNNER_OS
-            exit 1
-          fi
+          sudo apt-get install attr
+
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Build ffs/pack/unpack and run unit tests
+      - name: Build pack/unpack (Linux)
+        if: runner.os == 'Linux'
         run: |
-          cargo build --verbose --release --bin pack
-          cargo build --verbose --release --bin unpack
-          cargo test -p ffs-pack -p ffs-unpack -p ffs-nodelike
+          cargo build --verbose --release --bin pack --bin unpack
+
+      # one binary for both Apple Silicon and Intel Macs
+      - name: Build universal pack/unpack (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          TARGETS="aarch64-apple-darwin x86_64-apple-darwin"
+          rustup target add $TARGETS
+          for t in $TARGETS; do
+            cargo build --verbose --release --target $t --bin pack --bin unpack
+          done
+          mkdir -p target/release
+          for b in pack unpack; do
+            lipo -create -output target/release/$b \
+              target/aarch64-apple-darwin/release/$b target/x86_64-apple-darwin/release/$b
+            lipo -info target/release/$b
+          done
+
+      - name: Unit tests
+        run: cargo test -p ffs-pack -p ffs-unpack -p ffs-nodelike
 
       - name: Integration tests for pack/unpack
         run: PATH="$PWD/target/release:$PATH" ./run_tests.sh
 
-      - name: Upload macOS release build
+      - name: Upload release build
         uses: actions/upload-artifact@v7
-        if: contains(matrix.os, 'macos')
         with:
-          name: packunpack.macos
+          name: packunpack-${{ matrix.platform }}
           path: |
               target/release/pack
               target/release/unpack
 
-      - name: Upload Linux release build
-        uses: actions/upload-artifact@v7
-        if: contains(matrix.os, 'ubuntu')
+  # the macOS runner is Apple Silicon (without Rosetta), so test the
+  # universal binaries' Intel half on an Intel runner
+  test-pack-unpack-macos-intel:
+    needs: build-pack-unpack
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download universal binaries
+        uses: actions/download-artifact@v8
         with:
-          name: packunpack.linux
-          path: |
-              target/release/pack
-              target/release/unpack
+          name: packunpack-macos-universal
+          path: bin
+
+      - name: Integration tests for pack/unpack
+        run: |
+          chmod +x bin/pack bin/unpack
+          lipo -info bin/pack bin/unpack
+          PATH="$PWD/bin:$PATH" ./run_tests.sh packunpack
 
   benchmarks:
     needs: build-ffs
@@ -155,8 +192,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Download binaries
+      - name: Download ffs
         uses: actions/download-artifact@v8
+        with:
+          name: ffs-linux-x86_64
+          path: ffs-bin
 
       - name: Install R
         uses: r-lib/actions/setup-r@v2
@@ -164,8 +204,8 @@ jobs:
       - name: Benchmarks
         run: |
           Rscript -e "tries <- 0; while (!require('ggplot2') && tries < 3) { cat(sprintf('TRY %d\n', tries)); install.packages('ggplot2', repos = 'https://cloud.r-project.org/'); tries <- tries + 1; }"
-          chmod +x $PWD/ffs/ffs
-          PATH="$PWD/ffs:$PATH" FFS="$PWD/ffs/ffs" ./run_bench.sh -n 3
+          chmod +x $PWD/ffs-bin/ffs
+          PATH="$PWD/ffs-bin:$PATH" FFS="$PWD/ffs-bin/ffs" ./run_bench.sh -n 3
           # grab latest directory (output of run_bench)
           DATADIR=bench/$(ls -ct bench/ | head -n 1)
           [ -d $DATADIR ] && ls $DATADIR | grep log >/dev/null || { echo "No log files found in $DATADIR. What's going on?"; tree bench; exit 1; }
@@ -191,6 +231,7 @@ jobs:
       - generated-files
       - build-ffs
       - build-pack-unpack
+      - test-pack-unpack-macos-intel
     if: ${{ always() }}
     runs-on: ubuntu-latest
 
@@ -207,6 +248,7 @@ jobs:
     needs:
       - build-ffs
       - build-pack-unpack
+      - test-pack-unpack-macos-intel
       - generated-files
     runs-on: ubuntu-latest
     if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' }}
@@ -225,11 +267,15 @@ jobs:
       - name: Collect release files
         run: |
           mkdir release
-          cp artifacts/ffs/ffs                 release/ffs
-          cp artifacts/packunpack.linux/pack   release/pack.linux
-          cp artifacts/packunpack.linux/unpack release/unpack.linux
-          cp artifacts/packunpack.macos/pack   release/pack.macos
-          cp artifacts/packunpack.macos/unpack release/unpack.macos
+          for p in linux-x86_64 linux-aarch64; do
+            cp artifacts/ffs-$p/ffs release/ffs-$p
+          done
+          for p in linux-x86_64 linux-aarch64 macos-universal; do
+            for b in pack unpack; do
+              cp artifacts/packunpack-$p/$b release/$b-$p
+            done
+          done
+          chmod +x release/*
           cp man/ffs.1 man/pack.1 man/unpack.1 release/
 
       - name: Deploy 'latest' release
