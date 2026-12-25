@@ -29,7 +29,7 @@ printf 'ABCD' | dd of="$MNT"/extend bs=4 seek=2 conv=notrunc 2>/dev/null || fail
 "$WAITFOR" exit $PID
 kill -0 $PID >/dev/null 2>&1 && fail process
 
-# what we save matters most (and can't come from the kernel's cache)
+# check the actual answers in the saved file, too
 grep '"start": *"AB23456789"' "$TGT" >/dev/null || fail saved_start
 grep '"middle": *"0123AB6789"' "$TGT" >/dev/null || fail saved_middle
 grep '"extend": *"01234567ABCD"' "$TGT" >/dev/null || fail saved_extend
