@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, Command, value_parser};
@@ -9,10 +10,12 @@ use nodelike::config::{
 };
 use nodelike::{Format, Nodelike, ParseFormatError, json, toml, yaml};
 
-use fuser::MountOption;
+use fuser::{MountOption, Session, SessionUnmounter};
 
 mod fs;
 use fs::FS;
+mod signals;
+use signals::StopSignals;
 
 fn ffs_cli() -> Command {
     nodelike::config::cli_base("ffs")
@@ -531,7 +534,32 @@ fn main() {
         mount: &std::path::Path,
         fuser_config: &fuser::Config,
     ) -> i32 {
-        match fuser::mount(FS::<V>::new(config), mount, fuser_config) {
+        let cleanup_mount = config.cleanup_mount;
+        let fs = FS::<V>::new(config);
+        let state = fs.state.clone();
+
+        // there's nothing to save until we mount, so signals can just kill us before now
+        let signals = StopSignals::block();
+        let result = Session::new(fs, mount, fuser_config).and_then(|mut session| {
+            if let Some(signals) = signals {
+                let unmounter = session.unmount_callable();
+                let mount = mount.to_path_buf();
+                std::thread::spawn(move || {
+                    unmount_on_signal(signals, unmounter, &mount);
+
+                    // asked twice: don't wait any longer
+                    warn!("Saving and exiting without waiting for the filesystem to be unused.");
+                    state.lock().unwrap().sync(true);
+                    if cleanup_mount {
+                        remove_mount(&mount);
+                    }
+                    std::process::exit(ERROR_STATUS_FUSE);
+                });
+            }
+            session.run()
+        });
+
+        match result {
             Ok(()) => {
                 info!("unmounted");
                 0
@@ -550,17 +578,49 @@ fn main() {
     };
 
     if cleanup_mount {
-        if mount.exists() {
-            if let Err(e) = std::fs::remove_dir(&mount) {
-                warn!("Unable to clean up mountpoint '{}': {e}", mount.display());
-            }
-        } else {
-            warn!(
-                "Mountpoint '{}' disappeared before ffs could cleanup.",
-                mount.display()
-            );
-        }
+        remove_mount(&mount);
     }
 
     std::process::exit(status);
+}
+
+/// Waits for a signal, and then unmounts, which ends the session and saves.
+///
+/// Returns on a second signal. The session only ends once nothing is using the
+/// filesystem, so that can take a while, e.g., when it's a shell's working
+/// directory.
+fn unmount_on_signal(signals: StopSignals, mut unmounter: SessionUnmounter, mount: &Path) {
+    signals.wait();
+    info!("signaled; unmounting");
+
+    match unmounter.unmount() {
+        Ok(()) => {
+            // usually, we've exited before this is over
+            std::thread::sleep(Duration::from_secs(1));
+            warn!(
+                "Still unmounting '{}'; something may be using it. Interrupt again to save and exit now.",
+                mount.display()
+            );
+        }
+        Err(e) => error!(
+            "Unable to unmount '{}': {e}. Interrupt again to save and exit anyway.",
+            mount.display()
+        ),
+    }
+
+    signals.wait();
+}
+
+/// Removes a mountpoint that we created
+fn remove_mount(mount: &Path) {
+    if mount.exists() {
+        if let Err(e) = std::fs::remove_dir(mount) {
+            warn!("Unable to clean up mountpoint '{}': {e}", mount.display());
+        }
+    } else {
+        warn!(
+            "Mountpoint '{}' disappeared before ffs could cleanup.",
+            mount.display()
+        );
+    }
 }

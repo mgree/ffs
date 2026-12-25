@@ -256,11 +256,12 @@ RUST_LOG
 
 0
 
-: Successfully unmounted.
+: Successfully unmounted, whether by *umount* or by interrupting *ffs*.
 
 1
 
-: A FUSE or other filesystem error occurred.
+: A FUSE or other filesystem error occurred, or *ffs* was interrupted
+  twice and exited while the filesystem was still in use.
 
 2
 
@@ -272,6 +273,11 @@ The general workflow is to run *ffs*, do some work, and then unmount
 the mountpoint using *umount*. It's typical to run *ffs* in the
 background, since the program will not terminate until the userspace
 filesystem is unmounted.
+
+Interrupting *ffs* (with Ctrl-C, *SIGINT*, *SIGTERM*, or *SIGHUP*) also
+unmounts the filesystem and saves your changes. If a program is still
+using the filesystem, *ffs* waits for it to finish; interrupt *ffs* again
+to save and exit immediately.
 
 By default, *ffs* will work off of stdin, in which case you must
 specify a mountpoint with *-m*.  If you have a mountpoint/directory
