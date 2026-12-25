@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Fix data loss: overwriting part of a file (or calling `fallocate` on
+  it) truncated the rest.
 * Fix I/O errors when reading large files.
 
 ## 0.2.0 - 2026-12-10

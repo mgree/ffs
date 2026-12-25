@@ -1590,14 +1590,14 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // make space
-        let extra_bytes = (offset + data.len() as u64) - contents.len() as u64;
-        if extra_bytes > 0 {
-            contents.resize(contents.len() + extra_bytes as usize, 0);
+        let offset = offset as usize;
+        let end = offset + data.len();
+        if end > contents.len() {
+            contents.resize(end, 0);
         }
 
         // actually write
-        let offset = offset as usize;
-        contents[offset..offset + data.len()].copy_from_slice(data);
+        contents[offset..end].copy_from_slice(data);
         state.dirty = true;
 
         reply.written(data.len() as u32);
@@ -2004,9 +2004,9 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // extend the vector
-        let extra_bytes = (offset + length) - (contents.len() as u64);
-        if extra_bytes > 0 {
-            contents.resize(contents.len() + extra_bytes as usize, 0);
+        let end = (offset + length) as usize;
+        if end > contents.len() {
+            contents.resize(end, 0);
         }
 
         state.dirty = true;
