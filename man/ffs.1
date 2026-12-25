@@ -247,10 +247,12 @@ To get more information from FUSE bindings, add \f[I]fuser\f[R], e.g.,
 .SH EXIT STATUS
 .TP
 0
-Successfully unmounted.
+Successfully unmounted, whether by \f[I]umount\f[R] or by interrupting
+\f[I]ffs\f[R].
 .TP
 1
-A FUSE or other filesystem error occurred.
+A FUSE or other filesystem error occurred, or \f[I]ffs\f[R] was
+interrupted twice and exited while the filesystem was still in use.
 .TP
 2
 Command\-line argument parsing error.
@@ -259,6 +261,12 @@ The general workflow is to run \f[I]ffs\f[R], do some work, and then
 unmount the mountpoint using \f[I]umount\f[R].
 It\(aqs typical to run \f[I]ffs\f[R] in the background, since the
 program will not terminate until the userspace filesystem is unmounted.
+.PP
+Interrupting \f[I]ffs\f[R] (with Ctrl\-C, \f[I]SIGINT\f[R],
+\f[I]SIGTERM\f[R], or \f[I]SIGHUP\f[R]) also unmounts the filesystem and
+saves your changes.
+If a program is still using the filesystem, \f[I]ffs\f[R] waits for it
+to finish; interrupt \f[I]ffs\f[R] again to save and exit immediately.
 .PP
 By default, \f[I]ffs\f[R] will work off of stdin, in which case you must
 specify a mountpoint with \f[I]\-m\f[R].

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use fuser::{Errno, INodeNo};
@@ -27,7 +27,7 @@ use nodelike::{Format, Node, Nodelike, Typ, json, toml, yaml};
 /// NB that inode 0 is always invalid.
 #[derive(Debug)]
 pub struct FS<V: Nodelike> {
-    pub state: Mutex<FSState<V>>,
+    pub state: Arc<Mutex<FSState<V>>>,
 }
 
 #[derive(Debug)]
@@ -124,7 +124,7 @@ impl<V: Nodelike> FS<V> {
             Some(reader) => reader,
             None => {
                 // create an empty directory
-                let state = Mutex::new(FSState::empty(config));
+                let state = Arc::new(Mutex::new(FSState::empty(config)));
                 return Self { state };
             }
         };
@@ -156,7 +156,7 @@ impl<V: Nodelike> FS<V> {
             state.config.timing
         );
 
-        let state = Mutex::new(state);
+        let state = Arc::new(Mutex::new(state));
         Self { state }
     }
 }

@@ -8,6 +8,9 @@
 * Fix I/O errors when reading large files.
 * Report an error instead of crashing when a file is made too big to fit
   in memory.
+* Interrupting `ffs` (Ctrl-C, `SIGTERM`, or `SIGHUP`) unmounts and saves,
+  instead of losing changes and leaving a broken mount. Interrupt it
+  twice to exit even if the filesystem is still in use.
   
 ## 0.2.0 - 2026-12-10
 
