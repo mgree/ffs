@@ -1,5 +1,9 @@
 # ffs - Changelog
 
+## Unreleased
+
+* Fix I/O errors when reading large files.
+
 ## 0.2.0 - 2026-12-10
 
 * Published on crates.io as `ffs`, `ffs-pack`, and `ffs-unpack` (which
