@@ -1274,7 +1274,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         ino: INodeNo,
         _fh: fuser::FileHandle,
         offset: u64,
-        _size: u32,
+        size: u32,
         _flags: fuser::OpenFlags,
         _lock: Option<fuser::LockOwner>,
         reply: ReplyData,
@@ -1291,7 +1291,12 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         match &file.entry {
-            Entry::File(_t, s) => reply.data(&s[offset as usize..]),
+            Entry::File(_t, s) => {
+                // the kernel rejects replies longer than it asked for
+                let start = s.len().min(offset as usize);
+                let end = s.len().min(start + size as usize);
+                reply.data(&s[start..end])
+            }
             _ => reply.error(Errno::ENOENT),
         }
     }
