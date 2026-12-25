@@ -537,6 +537,114 @@ impl<V: Nodelike> FSState<V> {
         req.uid() == Some(0) || req.uid() == Some(self.config.uid)
     }
 
+    /// Applies every change in `changes` to an inode, on behalf of the user
+    /// `caller`, returning its new attributes.
+    ///
+    /// One request can ask for several changes. If any of them fails, none
+    /// happen: anything that can fail comes before the first change.
+    fn set_attr(
+        &mut self,
+        inum: INodeNo,
+        caller: Option<u32>,
+        changes: SetAttr,
+    ) -> Result<FileAttr, Errno> {
+        let SetAttr {
+            mode,
+            uid,
+            gid,
+            size,
+            atime,
+            mtime,
+            ..
+        } = changes;
+
+        let is_chown = uid.is_some() || gid.is_some();
+        if mode.is_none() && !is_chown && size.is_none() && atime.is_none() && mtime.is_none() {
+            return Err(Errno::ENOSYS);
+        }
+
+        let is_root = caller == Some(0);
+        let inode = self.get_mut(inum).map_err(|_| Errno::ENOENT)?;
+
+        // cribbing from https://github.com/cberner/fuser/blob/13557921548930afd6b70e109521044fea98c23b/examples/simple.rs#L594-L639
+        if is_chown {
+            info!("chown called with uid {uid:?} gid {gid:?}");
+        }
+        if is_chown && !is_root {
+            let is_owner = caller == Some(inode.uid);
+
+            // non-root owner can only do noop uid changes
+            if let Some(uid) = uid
+                && !(uid == inode.uid && is_owner)
+            {
+                return Err(Errno::EPERM);
+            }
+
+            // only owner may change the group, and they've gotta be a member of the target group!
+            if let Some(gid) = gid
+                && !(is_owner && caller.map(groups_for).unwrap_or_default().contains(&gid))
+            {
+                return Err(Errno::EPERM);
+            }
+        }
+
+        // the last thing that can fail, so it's okay to make changes from here on
+        if let Some(size) = size {
+            info!("truncate() to {size}");
+
+            match &mut inode.entry {
+                Entry::File(_t, contents) => {
+                    try_grow(contents, 0, size)?;
+                    contents.truncate(size as usize);
+                }
+                Entry::Directory(..) => return Err(Errno::EISDIR),
+                Entry::Lazy(..) => panic!("unresolved lazy value found in setattr"),
+            }
+        }
+
+        let now = SystemTime::now();
+        let resolve_time = |time| match time {
+            TimeOrNow::Now => now,
+            TimeOrNow::SpecificTime(time) => time,
+        };
+
+        if let Some(mode) = mode {
+            let mode = mode.bits();
+            info!("chmod to {mode:o}");
+
+            if mode != mode & 0o777 {
+                info!("truncating mode {mode:o} to {:o}", mode & 0o777);
+            }
+            inode.mode = mode & 0o777;
+        }
+
+        // NB if we allowed SETUID/SETGID bits, we might need to clear them here
+        if let Some(uid) = uid {
+            inode.uid = uid;
+        }
+        if let Some(gid) = gid {
+            inode.gid = gid;
+        }
+        if is_chown {
+            inode.ctime = now;
+        }
+
+        if let Some(atime) = atime {
+            info!("setting atime");
+            inode.atime = resolve_time(atime);
+        }
+        if let Some(mtime) = mtime {
+            info!("setting mtime");
+            inode.mtime = resolve_time(mtime);
+        }
+
+        let attr = inode.attr();
+        if size.is_some() {
+            self.dirty = true;
+        }
+        Ok(attr)
+    }
+
     /// Tries to synchronize the in-memory `FS` with its on-disk representation.
     ///
     /// Depending on output conventions and the state of the `FS`, nothing may
@@ -951,176 +1059,15 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
     ) {
         info!("called");
 
-        let SetAttr {
-            mode,
-            uid,
-            gid,
-            size,
-            atime,
-            mtime,
-            ..
-        } = changes;
-
         let mut state = self.state.lock().unwrap();
         if !state.check_access(req) {
             reply.error(Errno::EPERM);
             return;
         }
 
-        if let Some(mode) = mode {
-            let mode = mode.bits();
-            info!("chmod to {mode:o}");
-
-            if mode != mode & 0o777 {
-                info!("truncating mode {mode:o} to {:o}", mode & 0o777);
-            }
-            let mode = mode & 0o777;
-
-            match state.get_mut(ino) {
-                Ok(inode) => {
-                    inode.mode = mode;
-                    reply.attr(&TTL, &inode.attr());
-                    return;
-                }
-                Err(_) => {
-                    reply.error(Errno::ENOENT);
-                    return;
-                }
-            };
-        }
-
-        // cribbing from https://github.com/cberner/fuser/blob/13557921548930afd6b70e109521044fea98c23b/examples/simple.rs#L594-L639
-        if uid.is_some() || gid.is_some() {
-            info!("chown called with uid {uid:?} gid {gid:?}");
-
-            // gotta be a member of the target group!
-            if let Some(gid) = gid {
-                let groups = req.uid().map(groups_for).unwrap_or_default();
-                if req.uid() != Some(0) && !groups.contains(&gid) {
-                    reply.error(Errno::EPERM);
-                    return;
-                }
-            }
-
-            let inode = match state.get_mut(ino) {
-                Ok(inode) => inode,
-                Err(_) => {
-                    reply.error(Errno::ENOENT);
-                    return;
-                }
-            };
-
-            // non-root owner can only do noop uid changes
-            if let Some(uid) = uid
-                && req.uid() != Some(0)
-                && !(uid == inode.uid && req.uid() == Some(inode.uid))
-            {
-                reply.error(Errno::EPERM);
-                return;
-            }
-
-            // only owner may change the group
-            if gid.is_some() && req.uid() != Some(0) && req.uid() != Some(inode.uid) {
-                reply.error(Errno::EPERM);
-                return;
-            }
-
-            // NB if we allowed SETUID/SETGID bits, we might need to clear them here
-            if let Some(uid) = uid {
-                inode.uid = uid;
-            }
-
-            if let Some(gid) = gid {
-                inode.gid = gid;
-            }
-
-            inode.ctime = SystemTime::now();
-            reply.attr(&TTL, &inode.attr());
-            return;
-        }
-
-        if let Some(size) = size {
-            info!("truncate() to {size}");
-
-            match state.get_mut(ino) {
-                Ok(inode) => match &mut inode.entry {
-                    Entry::File(_t, contents) => {
-                        if let Err(e) = try_grow(contents, 0, size) {
-                            reply.error(e);
-                            return;
-                        }
-                        contents.truncate(size as usize);
-                        reply.attr(&TTL, &inode.attr());
-                    }
-                    Entry::Directory(..) => {
-                        reply.error(Errno::EISDIR);
-                        return;
-                    }
-                    Entry::Lazy(..) => panic!("unresolved lazy value found in setattr"),
-                },
-                Err(_) => {
-                    reply.error(Errno::ENOENT);
-                    return;
-                }
-            };
-
-            state.dirty = true;
-            return;
-        }
-
-        let now = SystemTime::now();
-        let mut set_time = false;
-
-        if let Some(atime) = atime {
-            info!("setting atime");
-            if !state.check_access(req) {
-                reply.error(Errno::EPERM);
-                return;
-            }
-
-            match state.get_mut(ino) {
-                Ok(inode) => {
-                    inode.atime = match atime {
-                        TimeOrNow::Now => now,
-                        TimeOrNow::SpecificTime(time) => time,
-                    }
-                }
-                Err(_) => {
-                    reply.error(Errno::ENOENT);
-                    return;
-                }
-            }
-
-            set_time = true;
-        }
-
-        if let Some(mtime) = mtime {
-            info!("setting mtime");
-
-            if !state.check_access(req) {
-                reply.error(Errno::EPERM);
-                return;
-            }
-            match state.get_mut(ino) {
-                Ok(inode) => {
-                    inode.mtime = match mtime {
-                        TimeOrNow::Now => now,
-                        TimeOrNow::SpecificTime(time) => time,
-                    }
-                }
-                Err(_) => {
-                    reply.error(Errno::ENOENT);
-                    return;
-                }
-            }
-
-            set_time = true;
-        }
-
-        if set_time {
-            reply.attr(&TTL, &state.get(ino).unwrap().attr());
-        } else {
-            reply.error(Errno::ENOSYS);
+        match state.set_attr(ino, req.uid(), changes) {
+            Ok(attr) => reply.attr(&TTL, &attr),
+            Err(e) => reply.error(e),
         }
     }
 
@@ -2287,5 +2234,88 @@ fn groups_for(uid: u32) -> Vec<u32> {
         let res = libc::getgrouplist(name, basegid, groups.as_mut_ptr(), &mut ngroups);
         assert_eq!(res, ngroups);
         groups
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWNER: u32 = 501;
+
+    /// A filesystem with one file in it, holding `0123456789`
+    fn state_with_file() -> (FSState<json::Value>, INodeNo) {
+        let mut state = FSState::empty(Config::default());
+        let entry = Entry::File(Typ::Auto, b"0123456789".to_vec());
+        let inum = state.fresh_inode(INodeNo::ROOT, entry, OWNER, OWNER, 0o644);
+        state.dirty = false;
+        (state, inum)
+    }
+
+    fn contents(state: &mut FSState<json::Value>, inum: INodeNo) -> Vec<u8> {
+        match &state.get(inum).unwrap().entry {
+            Entry::File(_, contents) => contents.clone(),
+            _ => panic!("expected a file"),
+        }
+    }
+
+    #[test]
+    fn set_attr_applies_every_change() {
+        let (mut state, inum) = state_with_file();
+        let atime = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+        let mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(2);
+
+        let mut changes = SetAttr::default();
+        changes.mode = Some(Mode::S_IRUSR);
+        changes.uid = Some(1);
+        changes.gid = Some(2);
+        changes.size = Some(4);
+        changes.atime = Some(TimeOrNow::SpecificTime(atime));
+        changes.mtime = Some(TimeOrNow::SpecificTime(mtime));
+        let attr = state.set_attr(inum, Some(0), changes).unwrap();
+
+        assert_eq!(attr.perm, 0o400);
+        assert_eq!((attr.uid, attr.gid), (1, 2));
+        assert_eq!(attr.size, 4);
+        assert_eq!((attr.atime, attr.mtime), (atime, mtime));
+        assert_eq!(contents(&mut state, inum), b"0123");
+        assert!(state.dirty);
+    }
+
+    #[test]
+    fn set_attr_changes_nothing_when_refused() {
+        // only root can give files away
+        let mut chown = SetAttr::default();
+        chown.mode = Some(Mode::S_IRUSR);
+        chown.uid = Some(OWNER + 1);
+        chown.size = Some(4);
+
+        // too big to allocate
+        let mut grow = SetAttr::default();
+        grow.mode = Some(Mode::S_IRUSR);
+        grow.size = Some(1 << 62);
+        grow.mtime = Some(TimeOrNow::Now);
+
+        for (changes, errno) in [(chown, Errno::EPERM), (grow, Errno::ENOSPC)] {
+            let (mut state, inum) = state_with_file();
+            let before = state.get(inum).unwrap().attr();
+
+            let err = state.set_attr(inum, Some(OWNER), changes).unwrap_err();
+
+            assert_eq!(err, errno);
+            assert_eq!(state.get(inum).unwrap().attr(), before);
+            assert_eq!(contents(&mut state, inum), b"0123456789");
+            assert!(!state.dirty);
+        }
+    }
+
+    #[test]
+    fn set_attr_only_marks_dirty_when_contents_change() {
+        let (mut state, inum) = state_with_file();
+        let mut changes = SetAttr::default();
+        changes.mode = Some(Mode::S_IRUSR);
+        state.set_attr(inum, Some(OWNER), changes).unwrap();
+        assert!(!state.dirty);
+        assert_eq!(contents(&mut state, inum), b"0123456789");
     }
 }

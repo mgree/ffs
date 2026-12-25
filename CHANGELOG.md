@@ -8,6 +8,8 @@
 * Fix I/O errors when reading large files.
 * Report an error instead of crashing when a file is made too big to fit
   in memory.
+* Apply every change when asked to set several file attributes at once,
+  not just the first.
   
 ## 0.2.0 - 2026-12-10
 
