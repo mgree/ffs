@@ -8,9 +8,10 @@ use std::time::{Duration, SystemTime};
 use fuser::{Errno, INodeNo};
 #[cfg(target_os = "linux")]
 use fuser::{
-    FileAttr, FileType, Filesystem, ReplyAttr, ReplyBmap, ReplyCreate, ReplyData, ReplyDirectory,
-    ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyIoctl, ReplyLock, ReplyLseek, ReplyOpen,
-    ReplyStatfs, ReplyWrite, ReplyXattr, Request, TimeOrNow,
+    FileAttr, FileType, Filesystem, Mode, ReplyAttr, ReplyBmap, ReplyCopyFileRange, ReplyCreate,
+    ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyIoctl, ReplyLock,
+    ReplyLseek, ReplyOpen, ReplyStatfs, ReplyWrite, ReplyXattr, Request, SecurityContext, SetAttr,
+    TimeOrNow,
 };
 
 use tracing::{debug, error, info, instrument, warn};
@@ -818,7 +819,7 @@ const ENOATTR: fuser::Errno = Errno::ENODATA;
 impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
     /// Synchronizes the `FS`, calling `FS::sync` with `last_sync == true`.
     #[instrument(level = "debug", skip(self))]
-    fn destroy(&mut self) {
+    fn destroy(&self) {
         info!("called");
         self.state.lock().unwrap().sync(true);
     }
@@ -938,33 +939,27 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         reply.attr(&TTL, &file.attr());
     }
 
-    #[instrument(
-        level = "debug",
-        skip(
-            self, req, reply, mode, uid, gid, size, atime, mtime, _ctime, _fh, _crtime, _chgtime,
-            _bkuptime, _flags
-        )
-    )]
+    #[instrument(level = "debug", skip(self, req, reply, changes, _fh))]
     fn setattr(
         &self,
         req: &Request,
         ino: INodeNo,
-        mode: Option<u32>,
-        uid: Option<u32>,
-        gid: Option<u32>,
-        size: Option<u64>,
-        atime: Option<TimeOrNow>,
-        mtime: Option<TimeOrNow>,
-        _ctime: Option<SystemTime>,
+        changes: SetAttr,
         _fh: Option<fuser::FileHandle>,
-        _crtime: Option<SystemTime>,
-        _chgtime: Option<SystemTime>,
-        _bkuptime: Option<SystemTime>,
-        _flags: Option<fuser::BsdFileFlags>,
         _kill_suid_gid: bool, // we never set SUID/SGID bits
         reply: ReplyAttr,
     ) {
         info!("called");
+
+        let SetAttr {
+            mode,
+            uid,
+            gid,
+            size,
+            atime,
+            mtime,
+            ..
+        } = changes;
 
         let mut state = self.state.lock().unwrap();
         if !state.check_access(req) {
@@ -973,12 +968,13 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         }
 
         if let Some(mode) = mode {
+            let mode = mode.bits();
             info!("chmod to {mode:o}");
 
             if mode != mode & 0o777 {
                 info!("truncating mode {mode:o} to {:o}", mode & 0o777);
             }
-            let mode = (mode as u16) & 0o777;
+            let mode = mode & 0o777;
 
             match state.get_mut(ino) {
                 Ok(inode) => {
@@ -1169,8 +1165,9 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         ino: INodeNo,
         name: &OsStr,
         value: &[u8],
-        _flags: i32,
+        _flags: fuser::XattrFlags,
         _position: u32,
+        _kill_sgid: bool, // we never set SUID/SGID bits
         reply: ReplyEmpty,
     ) {
         info!("called");
@@ -1350,11 +1347,12 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _req: &Request,
         _parent: INodeNo,
         _name: &OsStr,
-        _mode: u32,
-        _umask: u32,
-        _flags: i32,
+        _mode: Mode,
+        _umask: Mode,
+        _flags: fuser::OpenFlags,
         _kill_suid_gid: bool,
         _owner: fuser::Owner,
+        _security_contexts: &[SecurityContext<'_>],
         reply: ReplyCreate,
     ) {
         info!("called");
@@ -1369,10 +1367,12 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         req: &Request,
         parent: INodeNo,
         name: &OsStr,
-        mode: u32,
-        _umask: u32,
+        kind: FileType,
+        mode: Mode,
+        _umask: Mode,
         _rdev: u32,
         owner: fuser::Owner,
+        _security_contexts: &[SecurityContext<'_>],
         reply: ReplyEntry,
     ) {
         info!("called");
@@ -1385,13 +1385,16 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             return;
         }
 
-        // make sure we have a good file type
-        let file_type: u32 = mode & libc::S_IFMT;
-        if ![libc::S_IFREG, libc::S_IFDIR].contains(&file_type) {
-            warn!("mknod only supports regular files and directories; got {mode:o}");
-            reply.error(Errno::ENOSYS);
-            return;
-        }
+        // create the inode entry, making sure we have a good file type
+        let entry = match kind {
+            FileType::RegularFile => Entry::File(Typ::Auto, Vec::new()),
+            FileType::Directory => Entry::Directory(DirType::Named, BTreeMap::new()),
+            _ => {
+                warn!("mknod only supports regular files and directories; got {kind:?}");
+                reply.error(Errno::ENOSYS);
+                return;
+            }
+        };
 
         // get the filename
         let filename = match name.to_str() {
@@ -1423,19 +1426,8 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             },
         };
 
-        // create the inode entry
-        let (entry, kind) = if file_type == libc::S_IFREG {
-            (Entry::File(Typ::Auto, Vec::new()), FileType::RegularFile)
-        } else {
-            assert_eq!(file_type, libc::S_IFDIR);
-            (
-                Entry::Directory(DirType::Named, BTreeMap::new()),
-                FileType::Directory,
-            )
-        };
-
         // allocate the inode (sets dirty bit)
-        let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode);
+        let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode.bits().into());
 
         // update the parent
         // NB we can't get_mut the parent earlier due to borrowing restrictions
@@ -1467,9 +1459,10 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         req: &Request,
         parent: INodeNo,
         name: &OsStr,
-        mode: u32,
-        _umask: u32,
+        mode: Mode,
+        _umask: Mode,
         owner: fuser::Owner,
+        _security_contexts: &[SecurityContext<'_>],
         reply: ReplyEntry,
     ) {
         info!("called");
@@ -1516,7 +1509,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         let kind = FileType::Directory;
 
         // allocate the inode (sets dirty bit)
-        let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode);
+        let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode.bits().into());
 
         // update the parent
         // NB we can't get_mut the parent earlier due to borrowing restrictions
@@ -1956,12 +1949,12 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _fh: fuser::FileHandle,
         offset: u64,
         length: u64,
-        mode: i32,
+        mode: fuser::FallocateFlags,
         reply: ReplyEmpty,
     ) {
         info!("called");
 
-        if mode != 0 {
+        if !mode.is_empty() {
             reply.error(Errno::EOPNOTSUPP);
             return;
         }
@@ -2034,7 +2027,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _offset_out: u64,
         _len: u64,
         _flags: fuser::CopyFileRangeFlags,
-        reply: ReplyWrite,
+        reply: ReplyCopyFileRange,
     ) {
         info!("called");
 
@@ -2078,6 +2071,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _name: &OsStr,
         _link: &Path,
         _owner: fuser::Owner,
+        _security_contexts: &[SecurityContext<'_>],
         reply: ReplyEntry,
     ) {
         info!("called");
@@ -2201,8 +2195,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _lock_owner: fuser::LockOwner,
         _start: u64,
         _end: u64,
-        _typ: i32,
-        _pid: u32,
+        _typ: fuser::LockType,
         reply: ReplyLock,
     ) {
         info!("called");
@@ -2219,7 +2212,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _lock_owner: fuser::LockOwner,
         _start: u64,
         _end: u64,
-        _typ: i32,
+        _typ: fuser::LockType,
         _pid: u32,
         _sleep: bool,
         reply: ReplyEmpty,
@@ -2242,8 +2235,8 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         _req: &Request,
         _ino: INodeNo,
         _fh: fuser::FileHandle,
-        _offset: i64,
-        _whence: i32,
+        _offset: u64,
+        _whence: fuser::Whence,
         reply: ReplyLseek,
     ) {
         info!("called");
