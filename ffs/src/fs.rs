@@ -1049,7 +1049,11 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             match state.get_mut(ino) {
                 Ok(inode) => match &mut inode.entry {
                     Entry::File(_t, contents) => {
-                        contents.resize(size as usize, 0);
+                        if let Err(e) = grow(contents, 0, size) {
+                            reply.error(e);
+                            return;
+                        }
+                        contents.truncate(size as usize);
                         reply.attr(&TTL, &inode.attr());
                     }
                     Entry::Directory(..) => {
@@ -1590,14 +1594,14 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // make space
-        let offset = offset as usize;
-        let end = offset + data.len();
-        if end > contents.len() {
-            contents.resize(end, 0);
+        if let Err(e) = grow(contents, offset, data.len() as u64) {
+            reply.error(e);
+            return;
         }
 
         // actually write
-        contents[offset..end].copy_from_slice(data);
+        let offset = offset as usize;
+        contents[offset..offset + data.len()].copy_from_slice(data);
         state.dirty = true;
 
         reply.written(data.len() as u32);
@@ -2004,9 +2008,9 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // extend the vector
-        let end = (offset + length) as usize;
-        if end > contents.len() {
-            contents.resize(end, 0);
+        if let Err(e) = grow(contents, offset, length) {
+            reply.error(e);
+            return;
         }
 
         state.dirty = true;
@@ -2255,6 +2259,25 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
 
         reply.error(Errno::ENOSYS);
     }
+}
+
+/// Extends `contents` with zeros, if need be, to hold `length` bytes at `offset`.
+/// Never shrinks it.
+///
+/// Files live in memory, so running out of memory is running out of space.
+/// `Vec::resize` alone would abort, losing any unsaved changes.
+fn grow(contents: &mut Vec<u8>, offset: u64, length: u64) -> Result<(), Errno> {
+    let end = offset
+        .checked_add(length)
+        .and_then(|end| usize::try_from(end).ok())
+        .ok_or(Errno::EFBIG)?;
+
+    if let Some(extra) = end.checked_sub(contents.len()) {
+        contents.try_reserve(extra).map_err(|_| Errno::ENOSPC)?;
+        contents.resize(end, 0);
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
