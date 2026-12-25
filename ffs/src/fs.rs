@@ -1045,7 +1045,11 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             match state.get_mut(ino) {
                 Ok(inode) => match &mut inode.entry {
                     Entry::File(_t, contents) => {
-                        contents.resize(size as usize, 0);
+                        if let Err(e) = try_grow(contents, 0, size) {
+                            reply.error(e);
+                            return;
+                        }
+                        contents.truncate(size as usize);
                         reply.attr(&TTL, &inode.attr());
                     }
                     Entry::Directory(..) => {
@@ -1271,7 +1275,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         ino: INodeNo,
         _fh: fuser::FileHandle,
         offset: u64,
-        _size: u32,
+        size: u32,
         _flags: fuser::OpenFlags,
         _lock: Option<fuser::LockOwner>,
         reply: ReplyData,
@@ -1288,7 +1292,12 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         match &file.entry {
-            Entry::File(_t, s) => reply.data(&s[offset as usize..]),
+            Entry::File(_t, s) => {
+                // the kernel rejects replies longer than it asked for
+                let start = s.len().min(offset as usize);
+                let end = s.len().min(start + size as usize);
+                reply.data(&s[start..end])
+            }
             _ => reply.error(Errno::ENOENT),
         }
     }
@@ -1578,9 +1587,9 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // make space
-        let extra_bytes = (offset + data.len() as u64) - contents.len() as u64;
-        if extra_bytes > 0 {
-            contents.resize(contents.len() + extra_bytes as usize, 0);
+        if let Err(e) = try_grow(contents, offset, data.len() as u64) {
+            reply.error(e);
+            return;
         }
 
         // actually write
@@ -1992,9 +2001,9 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // extend the vector
-        let extra_bytes = (offset + length) - (contents.len() as u64);
-        if extra_bytes > 0 {
-            contents.resize(contents.len() + extra_bytes as usize, 0);
+        if let Err(e) = try_grow(contents, offset, length) {
+            reply.error(e);
+            return;
         }
 
         state.dirty = true;
@@ -2243,6 +2252,25 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
 
         reply.error(Errno::ENOSYS);
     }
+}
+
+/// Extends `contents` with zeros, if need be, to hold `length` bytes at `offset`.
+/// Never shrinks it.
+///
+/// Files live in memory, so running out of memory is running out of space.
+/// `Vec::resize` alone would abort, losing any unsaved changes.
+fn try_grow(contents: &mut Vec<u8>, offset: u64, length: u64) -> Result<(), Errno> {
+    let end = offset
+        .checked_add(length)
+        .and_then(|end| usize::try_from(end).ok())
+        .ok_or(Errno::EFBIG)?;
+
+    if let Some(extra) = end.checked_sub(contents.len()) {
+        contents.try_reserve(extra).map_err(|_| Errno::ENOSPC)?;
+        contents.resize(end, 0);
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
