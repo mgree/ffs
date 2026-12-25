@@ -1049,7 +1049,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             match state.get_mut(ino) {
                 Ok(inode) => match &mut inode.entry {
                     Entry::File(_t, contents) => {
-                        if let Err(e) = grow(contents, 0, size) {
+                        if let Err(e) = try_grow(contents, 0, size) {
                             reply.error(e);
                             return;
                         }
@@ -1594,7 +1594,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // make space
-        if let Err(e) = grow(contents, offset, data.len() as u64) {
+        if let Err(e) = try_grow(contents, offset, data.len() as u64) {
             reply.error(e);
             return;
         }
@@ -2008,7 +2008,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // extend the vector
-        if let Err(e) = grow(contents, offset, length) {
+        if let Err(e) = try_grow(contents, offset, length) {
             reply.error(e);
             return;
         }
@@ -2266,7 +2266,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
 ///
 /// Files live in memory, so running out of memory is running out of space.
 /// `Vec::resize` alone would abort, losing any unsaved changes.
-fn grow(contents: &mut Vec<u8>, offset: u64, length: u64) -> Result<(), Errno> {
+fn try_grow(contents: &mut Vec<u8>, offset: u64, length: u64) -> Result<(), Errno> {
     let end = offset
         .checked_add(length)
         .and_then(|end| usize::try_from(end).ok())
