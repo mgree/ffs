@@ -1,5 +1,10 @@
 # ffs - Changelog
 
+## Unreleased
+
+* Fix data loss: overwriting part of a file (or calling `fallocate` on
+  it) truncated the rest.
+
 ## 0.2.0 - 2026-12-10
 
 * Published on crates.io as `ffs`, `ffs-pack`, and `ffs-unpack` (which
