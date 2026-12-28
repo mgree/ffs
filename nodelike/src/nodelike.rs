@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::io;
 use std::str::FromStr;
 
@@ -262,23 +261,14 @@ where
     fn from_string(typ: Typ, v: String, config: &Config) -> Self
     where
         Self: Sized;
-    fn from_list_dir(files: Vec<Self>, config: &Config) -> Self
-    where
-        Self: Sized;
-    fn from_named_dir(files: BTreeMap<String, Self>, config: &Config) -> Self
-    where
-        Self: Sized;
 
     /// Loading
     fn from_reader(reader: impl io::Read) -> io::Result<Self>
     where
         Self: Sized;
 
-    /// Saving, with optional pretty printing
-    fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()>;
-
-    /// Saving something that isn't (entirely) a value yet. The output is the
-    /// same as building the value and calling `to_writer`.
+    /// Saving, with optional pretty printing. We write a `Tree` so that you don't
+    /// need to build the whole value first.
     fn write_tree<T: Tree<Self>>(
         tree: &T,
         writer: &mut dyn io::Write,
@@ -435,23 +425,6 @@ pub mod json {
                 }
                 Typ::String => Value::String(contents),
             }
-        }
-
-        fn from_list_dir(files: Vec<Self>, _config: &Config) -> Self {
-            Value::Array(files)
-        }
-
-        fn from_named_dir(files: BTreeMap<String, Self>, _config: &Config) -> Self {
-            Value::Object(files.into_iter().collect())
-        }
-
-        fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()> {
-            if pretty {
-                serde_json::to_writer_pretty(writer, self)?;
-            } else {
-                serde_json::to_writer(writer, self)?;
-            }
-            Ok(())
         }
 
         fn write_tree<T: Tree<Self>>(
@@ -820,32 +793,12 @@ pub mod toml {
             Value(v)
         }
 
-        fn from_list_dir(files: Vec<Self>, _config: &Config) -> Self {
-            Value(Toml::Array(files.into_iter().map(|v| v.0).collect()))
-        }
-
-        fn from_named_dir(files: BTreeMap<String, Self>, _config: &Config) -> Self {
-            Value(Toml::Table(
-                files.into_iter().map(|(f, v)| (f, v.0)).collect(),
-            ))
-        }
-
         fn from_reader(mut reader: impl io::Read) -> io::Result<Self> {
             let mut text = String::new();
             let _len = reader.read_to_string(&mut text)?;
             serde_toml::from_str(&text)
                 .map(Value)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-        }
-
-        fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()> {
-            let text = if pretty {
-                serde_toml::to_string_pretty(&self.0)
-            } else {
-                serde_toml::to_string(&self.0)
-            }
-            .map_err(io::Error::other)?;
-            writer.write_all(text.as_bytes())
         }
 
         fn write_tree<T: Tree<Self>>(
@@ -1292,18 +1245,6 @@ pub mod yaml {
             }
         }
 
-        fn from_list_dir(vs: Vec<Self>, _config: &Config) -> Self {
-            Value(Yaml::Array(vs.into_iter().map(|v| v.0).collect()))
-        }
-
-        fn from_named_dir(fvs: BTreeMap<String, Self>, config: &Config) -> Self {
-            Value(Yaml::Hash(
-                fvs.into_iter()
-                    .map(|(k, v)| (Value::from_string(Typ::String, k, config).0, v.0))
-                    .collect(),
-            ))
-        }
-
         fn from_reader(mut reader: impl io::Read) -> io::Result<Self> {
             let mut text = String::new();
             let _len = reader.read_to_string(&mut text)?;
@@ -1316,10 +1257,6 @@ pub mod yaml {
                     })
                 })
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-        }
-
-        fn to_writer(&self, writer: &mut dyn io::Write, _pretty: bool) -> io::Result<()> {
-            write!(writer, "{self}")
         }
 
         fn write_tree<T: Tree<Self>>(
