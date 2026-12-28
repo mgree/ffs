@@ -208,7 +208,6 @@ where
     fn is_dir(&self) -> bool;
 
     /// Characterizes the outermost value. Drives the worklist algorithm.
-    /// Use `node_boxed` for format-agnostic work.
     fn node(self, config: &Config) -> Node<Self>
     where
         Self: Sized;
@@ -234,27 +233,6 @@ where
     where
         Self: Sized;
 
-    /// Boxes the children returned by `node`, for use in format-agnostic contexts.
-    fn node_boxed(self: Box<Self>, config: &Config) -> Node<Box<dyn Nodelike>>
-    where
-        Self: Sized,
-    {
-        match (*self).node(config) {
-            Node::String(t, s) => Node::String(t, s),
-            Node::Bytes(b) => Node::Bytes(b),
-            Node::List(vs) => Node::List(
-                vs.into_iter()
-                    .map(|v| Box::new(v) as Box<dyn Nodelike>)
-                    .collect(),
-            ),
-            Node::Map(kvs) => Node::Map(
-                kvs.into_iter()
-                    .map(|(k, v)| (k, Box::new(v) as Box<dyn Nodelike>))
-                    .collect(),
-            ),
-        }
-    }
-
     /// Converts from a string.
     ///
     /// Should never be called when `typ == Typ::Bytes`.
@@ -276,16 +254,6 @@ where
     ) -> io::Result<()>
     where
         Self: Sized;
-}
-
-impl Format {
-    pub fn from_reader(&self, reader: impl io::Read) -> io::Result<Box<dyn Nodelike>> {
-        Ok(match self {
-            Format::Json => Box::new(json::Value::from_reader(reader)?),
-            Format::Toml => Box::new(toml::Value::from_reader(reader)?),
-            Format::Yaml => Box::new(yaml::Value::from_reader(reader)?),
-        })
-    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////

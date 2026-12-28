@@ -31,6 +31,8 @@
   the new `Tree` trait, which replace `to_writer`, `from_list_dir`,
   `from_named_dir`, and `from_bytes`. `Config::try_decode_base64` is gone;
   nothing could turn it on.
+* Remove `Nodelike::node_boxed` and `Format::from_reader` from
+  `ffs-nodelike`. Match on the `Format` and use the values' types instead.
   
 ## 0.2.0 - 2026-12-10
 
