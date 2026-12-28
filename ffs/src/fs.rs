@@ -822,7 +822,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         // If someone sets an attribute after we mount but before we're
         // initialized, the kernel sends the old request format, even though
         // we've agreed on the extended one. We don't need the extension,
-        // so if we don't ask for it, we won't be surprised when we don't get 
+        // so if we don't ask for it, we won't be surprised when we don't get
         // it.
         config.remove_capabilities(InitFlags::FUSE_SETXATTR_EXT);
         Ok(())
