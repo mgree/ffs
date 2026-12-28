@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::io;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -8,10 +9,10 @@ use std::time::{Duration, SystemTime};
 use fuser::{Errno, INodeNo};
 #[cfg(target_os = "linux")]
 use fuser::{
-    FileAttr, FileType, Filesystem, Mode, ReplyAttr, ReplyBmap, ReplyCopyFileRange, ReplyCreate,
-    ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyIoctl, ReplyLock,
-    ReplyLseek, ReplyOpen, ReplyStatfs, ReplyWrite, ReplyXattr, Request, SecurityContext, SetAttr,
-    TimeOrNow,
+    FileAttr, FileType, Filesystem, InitFlags, KernelConfig, Mode, ReplyAttr, ReplyBmap,
+    ReplyCopyFileRange, ReplyCreate, ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty,
+    ReplyEntry, ReplyIoctl, ReplyLock, ReplyLseek, ReplyOpen, ReplyStatfs, ReplyWrite, ReplyXattr,
+    Request, SecurityContext, SetAttr, TimeOrNow,
 };
 
 use tracing::{debug, error, info, instrument, warn};
@@ -817,6 +818,16 @@ impl FromStr for DirType {
 const ENOATTR: fuser::Errno = Errno::ENODATA;
 
 impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
+    fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> io::Result<()> {
+        // If someone sets an attribute after we mount but before we're
+        // initialized, the kernel sends the old request format, even though
+        // we've agreed on the extended one. We don't need the extension,
+        // so if we don't ask for it, we won't be surprised when we don't get
+        // it.
+        config.remove_capabilities(InitFlags::FUSE_SETXATTR_EXT);
+        Ok(())
+    }
+
     /// Synchronizes the `FS`, calling `FS::sync` with `last_sync == true`.
     #[instrument(level = "debug", skip(self))]
     fn destroy(&self) {
