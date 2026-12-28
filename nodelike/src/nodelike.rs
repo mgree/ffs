@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io;
 use std::str::FromStr;
 
 use tracing::debug;
@@ -219,21 +220,21 @@ where
         Self: Sized;
 
     /// Loading
-    fn from_reader(reader: Box<dyn std::io::Read>) -> Self
+    fn from_reader(reader: impl io::Read) -> io::Result<Self>
     where
         Self: Sized;
 
     /// Saving, with optional pretty printing
-    fn to_writer(&self, writer: Box<dyn std::io::Write>, pretty: bool);
+    fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()>;
 }
 
 impl Format {
-    pub fn from_reader(&self, reader: Box<dyn std::io::Read>) -> Box<dyn Nodelike> {
-        match self {
-            Format::Json => Box::new(json::Value::from_reader(reader)),
-            Format::Toml => Box::new(toml::Value::from_reader(reader)),
-            Format::Yaml => Box::new(yaml::Value::from_reader(reader)),
-        }
+    pub fn from_reader(&self, reader: impl io::Read) -> io::Result<Box<dyn Nodelike>> {
+        Ok(match self {
+            Format::Json => Box::new(json::Value::from_reader(reader)?),
+            Format::Toml => Box::new(toml::Value::from_reader(reader)?),
+            Format::Yaml => Box::new(yaml::Value::from_reader(reader)?),
+        })
     }
 }
 
@@ -353,16 +354,17 @@ pub mod json {
             Value::Object(files.into_iter().collect())
         }
 
-        fn to_writer(&self, writer: Box<dyn std::io::Write>, pretty: bool) {
+        fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()> {
             if pretty {
-                serde_json::to_writer_pretty(writer, self).unwrap();
+                serde_json::to_writer_pretty(writer, self)?;
             } else {
-                serde_json::to_writer(writer, self).unwrap();
+                serde_json::to_writer(writer, self)?;
             }
+            Ok(())
         }
-        fn from_reader(reader: std::boxed::Box<dyn std::io::Read>) -> Self {
+        fn from_reader(reader: impl io::Read) -> io::Result<Self> {
             // serde_json reads a byte at a time
-            serde_json::from_reader(std::io::BufReader::new(reader)).expect("JSON")
+            Ok(serde_json::from_reader(io::BufReader::new(reader))?)
         }
     }
 }
@@ -525,19 +527,22 @@ pub mod toml {
             ))
         }
 
-        fn from_reader(mut reader: Box<dyn std::io::Read>) -> Self {
+        fn from_reader(mut reader: impl io::Read) -> io::Result<Self> {
             let mut text = String::new();
-            let _len = reader.read_to_string(&mut text).unwrap();
-            Value(serde_toml::from_str(&text).expect("TOML"))
+            let _len = reader.read_to_string(&mut text)?;
+            serde_toml::from_str(&text)
+                .map(Value)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
         }
 
-        fn to_writer(&self, mut writer: Box<dyn std::io::Write>, pretty: bool) {
+        fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()> {
             let text = if pretty {
-                serde_toml::to_string_pretty(&self.0).unwrap()
+                serde_toml::to_string_pretty(&self.0)
             } else {
-                serde_toml::to_string(&self.0).unwrap()
-            };
-            writer.write_all(text.as_bytes()).unwrap();
+                serde_toml::to_string(&self.0)
+            }
+            .map_err(io::Error::other)?;
+            writer.write_all(text.as_bytes())
         }
     }
 }
@@ -732,9 +737,9 @@ pub mod yaml {
             ))
         }
 
-        fn from_reader(mut reader: Box<dyn std::io::Read>) -> Self {
+        fn from_reader(mut reader: impl io::Read) -> io::Result<Self> {
             let mut text = String::new();
-            let _len = reader.read_to_string(&mut text).unwrap();
+            let _len = reader.read_to_string(&mut text)?;
             yaml_rust::YamlLoader::load_from_str(&text)
                 .map(|vs| {
                     Value(if vs.len() == 1 {
@@ -743,14 +748,14 @@ pub mod yaml {
                         Yaml::Array(vs)
                     })
                 })
-                .expect("YAML")
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
         }
 
-        fn to_writer(&self, mut writer: Box<dyn std::io::Write>, _pretty: bool) {
+        fn to_writer(&self, writer: &mut dyn io::Write, _pretty: bool) -> io::Result<()> {
             let mut text = String::new();
             let mut emitter = yaml_rust::YamlEmitter::new(&mut text);
-            emitter.dump(&self.0).unwrap();
-            writer.write_all(text.as_bytes()).unwrap();
+            emitter.dump(&self.0).map_err(io::Error::other)?;
+            writer.write_all(text.as_bytes())
         }
     }
 }

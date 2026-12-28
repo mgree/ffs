@@ -61,8 +61,27 @@ rm nonesuch.err
 unpack unreadable.json 2>ur.err
 [ $? -eq 1 ] || fail unreadable_status
 [ -s ur.err ] || fail unreadable_msg
-rmdir unreadable
+! [ -e unreadable ] || fail unreadable_cleanup
 rm ur.err
+
+# malformed input
+for fmt in json toml yaml
+do
+    echo '{"unfinished: [' >malformed.$fmt
+    unpack malformed.$fmt 2>malformed.err
+    [ $? -eq 1 ] || fail malformed_${fmt}_status
+    grep "Unable to read malformed.$fmt" malformed.err >/dev/null || fail malformed_${fmt}_msg
+    # clean up the directory, but only if we made it
+    ! [ -e malformed ] || fail malformed_${fmt}_cleanup
+    unpack --into malformed malformed.$fmt 2>malformed.err
+    [ $? -eq 1 ] || fail malformed_${fmt}_into_status
+    ! [ -e malformed ] || fail malformed_${fmt}_into_cleanup
+    mkdir malformed
+    unpack --into malformed malformed.$fmt 2>malformed.err
+    [ $? -eq 1 ] || fail malformed_${fmt}_existing_status
+    rmdir malformed || fail malformed_${fmt}_keep
+    rm malformed.err
+done
 
 # input is .., couldn't infer mount
 unpack .. 2>dotdot.err
@@ -75,6 +94,7 @@ unpack false.json 2>false.err
 [ $? -eq 1 ] || fail false_bad_root_status
 [ -s false.err ] || fail false_bad_root_msg
 rm false.err
+! [ -e false ] || fail false_cleanup
 
 ## PACK
 # input directory doesn't exist

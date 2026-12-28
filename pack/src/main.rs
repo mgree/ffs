@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::io::Error;
 use std::io::Read;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
@@ -558,15 +559,29 @@ fn main() -> std::io::Result<()> {
 
     let folder = PathBuf::from(mount);
 
-    let writer = match config.output_writer() {
-        Some(writer) => writer,
-        None => return Ok(()),
+    let mut writer = match config.output_writer() {
+        Ok(Some(writer)) => writer,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            error!("{e}");
+            std::process::exit(ERROR_STATUS_FUSE);
+        }
     };
 
     let mut packer: Pack = Pack::new();
 
     if let Some(v) = time_ns!("saving", packer.pack_boxed(folder, &config)?, config.timing) {
-        time_ns!("writing", v.to_writer(writer, config.pretty), config.timing);
+        time_ns!(
+            "writing",
+            v.to_writer(&mut writer, config.pretty)
+                .and_then(|()| writer.flush()),
+            config.timing
+        )
+        .unwrap_or_else(|e| {
+            let Config { output_format, .. } = &config;
+            error!("Unable to write {output_format} output: {e}");
+            std::process::exit(ERROR_STATUS_FUSE);
+        });
     }
 
     Ok(())

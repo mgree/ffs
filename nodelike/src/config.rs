@@ -1,11 +1,12 @@
 use std::fs::File;
+use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::Format;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use clap_complete::{Shell, generate};
-use tracing::{debug, error, warn};
+use tracing::{debug, warn};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 pub const ERROR_STATUS_FUSE: i32 = 1;
@@ -264,44 +265,50 @@ impl Config {
     ///
     /// A return of `None` means to start from an empty named directory.
     /// When `--strict` is not set, a zero-byte file is treated as empty.
-    pub fn input_reader(&self) -> Option<Box<dyn std::io::Read>> {
+    pub fn input_reader(&self) -> io::Result<Option<Box<dyn io::Read>>> {
         match &self.input {
-            Input::Stdin => Some(Box::new(std::io::stdin())),
+            Input::Stdin => Ok(Some(Box::new(io::stdin()))),
             Input::File(file) => {
                 if !self.strict
                     && let Ok(meta) = std::fs::metadata(file)
                     && meta.len() == 0
                 {
                     debug!("Empty file detected, treating as empty input");
-                    return None;
+                    return Ok(None);
                 }
                 let fmt = self.input_format;
-                let file = std::fs::File::open(file).unwrap_or_else(|e| {
-                    error!("Unable to open {} for {fmt} input: {e}", file.display());
-                    std::process::exit(ERROR_STATUS_FUSE);
-                });
-                Some(Box::new(file))
+                let file = File::open(file).map_err(|e| {
+                    let path = file.display();
+                    let msg = format!("Unable to open {path} for {fmt} input: {e}");
+                    io::Error::new(e.kind(), msg)
+                })?;
+                Ok(Some(Box::new(file)))
             }
-            Input::Empty => None,
+            Input::Empty => Ok(None),
         }
     }
 
     /// Generate a writer for output
     ///
     /// A return of `None` means no output should be provided
-    pub fn output_writer(&self) -> Option<Box<dyn std::io::Write>> {
+    pub fn output_writer(&self) -> io::Result<Option<Box<dyn io::Write>>> {
         match &self.output {
             Output::Stdout => {
                 debug!("outputting on STDOUT");
-                Some(Box::new(std::io::stdout()))
+                Ok(Some(Box::new(io::stdout())))
             }
             Output::File(path) => {
                 debug!("output {}", path.display());
-                Some(Box::new(File::create(path).unwrap()))
+                let file = File::create(path).map_err(|e| {
+                    let path = path.display();
+                    let msg = format!("Unable to open {path} for output: {e}");
+                    io::Error::new(e.kind(), msg)
+                })?;
+                Ok(Some(Box::new(file)))
             }
             Output::Quiet => {
                 debug!("no output path, skipping");
-                None
+                Ok(None)
             }
         }
     }

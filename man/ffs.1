@@ -247,12 +247,13 @@ To get more information from FUSE bindings, add \f[I]fuser\f[R], e.g.,
 .SH EXIT STATUS
 .TP
 0
-Successfully unmounted, whether by \f[I]umount\f[R] or by interrupting
-\f[I]ffs\f[R].
+Successfully saved and unmounted, whether by \f[I]umount\f[R] or by
+interrupting \f[I]ffs\f[R].
 .TP
 1
-A FUSE or other filesystem error occurred, or \f[I]ffs\f[R] was
-interrupted twice and exited while the filesystem was still in use.
+A FUSE or other filesystem error occurred, \f[I]ffs\f[R] couldn\(aqt
+read its input or save its output, or \f[I]ffs\f[R] was interrupted
+twice and exited while the filesystem was still in use.
 .TP
 2
 Command\-line argument parsing error.

@@ -17,7 +17,7 @@ use fuser::{
 
 use tracing::{debug, error, info, instrument, warn};
 
-use nodelike::config::{Config, ERROR_STATUS_FUSE, Munge, Output};
+use nodelike::config::{Config, Munge, Output};
 use nodelike::list_index::ListIndex;
 use nodelike::time_ns;
 use nodelike::{Format, Node, Nodelike, Typ, json, toml, yaml};
@@ -118,25 +118,14 @@ enum FSError {
 }
 
 impl<V: Nodelike> FS<V> {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config) -> io::Result<Self> {
         info!("loading");
 
-        let reader = match config.input_reader() {
-            Some(reader) => reader,
-            None => {
-                // create an empty directory
-                let state = Arc::new(Mutex::new(FSState::empty(config)));
-                return Self { state };
-            }
+        let Some(v) = read_input(&config)? else {
+            // create an empty directory
+            let state = Arc::new(Mutex::new(FSState::empty(config)));
+            return Ok(Self { state });
         };
-
-        let v = time_ns!("reading", V::from_reader(reader), config.timing);
-        if !v.is_dir() {
-            error!(
-                "The root of the filesystem must be a directory, but '{v}' only generates a single file."
-            );
-            std::process::exit(ERROR_STATUS_FUSE);
-        }
 
         // don't bother with any locks until we've kicked things off
         let mut state = FSState::rooted(v, config);
@@ -158,8 +147,34 @@ impl<V: Nodelike> FS<V> {
         );
 
         let state = Arc::new(Mutex::new(state));
-        Self { state }
+        Ok(Self { state })
     }
+}
+
+/// Reads the root of the filesystem. A return of `None` means to start from an
+/// empty named directory.
+fn read_input<V: Nodelike>(config: &Config) -> io::Result<Option<V>> {
+    let Some(reader) = config.input_reader()? else {
+        return Ok(None);
+    };
+
+    let Config {
+        input,
+        input_format,
+        timing,
+        ..
+    } = config;
+    let v = time_ns!("reading", V::from_reader(reader), *timing).map_err(|e| {
+        let msg = format!("Unable to read {input} as {input_format}: {e}");
+        io::Error::new(e.kind(), msg)
+    })?;
+    if !v.is_dir() {
+        return Err(io::Error::other(format!(
+            "The root of the filesystem must be a directory, but '{v}' only generates a single file."
+        )));
+    }
+
+    Ok(Some(v))
 }
 
 impl<V: Nodelike> FSState<V> {
@@ -549,7 +564,7 @@ impl<V: Nodelike> FSState<V> {
     ///   - if `self.config.output == Output::Stdout` and `last_sync == false`,
     ///     nothing will happen (to prevent redundant writes to STDOUT)
     #[instrument(level = "debug", skip(self), fields(synced = self.synced, dirty = self.dirty))]
-    pub fn sync(&mut self, last_sync: bool)
+    pub fn sync(&mut self, last_sync: bool) -> io::Result<()>
     where
         V: Clone,
     {
@@ -557,20 +572,26 @@ impl<V: Nodelike> FSState<V> {
 
         if self.synced && !self.dirty {
             info!("skipping sync; already synced and not dirty");
-            return;
+            return Ok(());
         }
 
         match self.config.output {
             Output::Stdout if !last_sync => {
                 info!("skipping sync; not last sync, using stdout");
-                return;
+                return Ok(());
             }
             _ => (),
         };
 
-        self.save();
+        self.save()?;
         self.dirty = false;
         self.synced = true;
+        Ok(())
+    }
+
+    /// Is everything written?
+    pub fn is_saved(&self) -> bool {
+        self.synced && !self.dirty
     }
 
     /// Actually output results, using `self.config.output`.
@@ -578,14 +599,27 @@ impl<V: Nodelike> FSState<V> {
     /// When `self.config.input == self.config.output`, then resolved lazy nodes
     /// can be directly returned. If the input and output formats are different,
     /// we eager resolve everything and then save.
-    fn save(&mut self)
+    fn save(&mut self) -> io::Result<()>
     where
         V: Clone,
     {
-        let writer = match self.config.output_writer() {
-            Some(writer) => writer,
-            None => return,
-        };
+        /// Serializes everything before opening the output: opening truncates
+        /// it, and we may be about to replace the only copy of the input.
+        fn output<U: Nodelike>(v: U, config: &Config) -> io::Result<()> {
+            let mut contents = Vec::new();
+            v.to_writer(&mut contents, config.pretty)?;
+
+            if let Some(mut writer) = config.output_writer()? {
+                writer.write_all(&contents)?;
+                writer.flush()?;
+            }
+            Ok(())
+        }
+
+        match self.config.output {
+            Output::Quiet => return Ok(()),
+            Output::Stdout | Output::File(_) => (),
+        }
 
         if self.config.input_format == self.config.output_format {
             let v = time_ns!(
@@ -593,13 +627,8 @@ impl<V: Nodelike> FSState<V> {
                 self.as_value(fuser::INodeNo::ROOT),
                 self.config.timing
             );
-            time_ns!(
-                "writing",
-                v.to_writer(writer, self.config.pretty),
-                self.config.timing
-            );
+            time_ns!("writing", output(v, &self.config), self.config.timing)
         } else {
-            let pretty = self.config.pretty;
             match self.config.output_format {
                 Format::Json => {
                     let v: json::Value = time_ns!(
@@ -607,7 +636,7 @@ impl<V: Nodelike> FSState<V> {
                         self.as_other_value(fuser::INodeNo::ROOT),
                         self.config.timing
                     );
-                    time_ns!("writing", v.to_writer(writer, pretty), self.config.timing);
+                    time_ns!("writing", output(v, &self.config), self.config.timing)
                 }
                 Format::Toml => {
                     let v: toml::Value = time_ns!(
@@ -615,7 +644,7 @@ impl<V: Nodelike> FSState<V> {
                         self.as_other_value(fuser::INodeNo::ROOT),
                         self.config.timing
                     );
-                    time_ns!("writing", v.to_writer(writer, pretty), self.config.timing);
+                    time_ns!("writing", output(v, &self.config), self.config.timing)
                 }
                 Format::Yaml => {
                     let v: yaml::Value = time_ns!(
@@ -623,7 +652,7 @@ impl<V: Nodelike> FSState<V> {
                         self.as_other_value(fuser::INodeNo::ROOT),
                         self.config.timing
                     );
-                    time_ns!("writing", v.to_writer(writer, pretty), self.config.timing);
+                    time_ns!("writing", output(v, &self.config), self.config.timing)
                 }
             }
         }
@@ -832,7 +861,9 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
     #[instrument(level = "debug", skip(self))]
     fn destroy(&self) {
         info!("called");
-        self.state.lock().unwrap().sync(true);
+        if let Err(e) = self.state.lock().unwrap().sync(true) {
+            error!("Unable to save: {e}");
+        }
     }
 
     #[instrument(level = "debug", skip(self, _req, reply))]

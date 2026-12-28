@@ -535,13 +535,20 @@ fn main() {
         fuser_config: &fuser::Config,
     ) -> i32 {
         let cleanup_mount = config.cleanup_mount;
-        let fs = FS::<V>::new(config);
+        let fs = match FS::<V>::new(config) {
+            Ok(fs) => fs,
+            Err(e) => {
+                error!("{e}");
+                return ERROR_STATUS_FUSE;
+            }
+        };
         let state = fs.state.clone();
 
         // there's nothing to save until we mount, so signals can just kill us before now
         let signals = StopSignals::block();
         let result = Session::new(fs, mount, fuser_config).and_then(|mut session| {
             if let Some(signals) = signals {
+                let state = state.clone();
                 let unmounter = session.unmount_callable();
                 let mount = mount.to_path_buf();
                 std::thread::spawn(move || {
@@ -549,7 +556,9 @@ fn main() {
 
                     // asked twice: don't wait any longer
                     warn!("Saving and exiting without waiting for the filesystem to be unused.");
-                    state.lock().unwrap().sync(true);
+                    if let Err(e) = state.lock().unwrap().sync(true) {
+                        error!("Unable to save: {e}");
+                    }
                     if cleanup_mount {
                         remove_mount(&mount);
                     }
@@ -560,6 +569,8 @@ fn main() {
         });
 
         match result {
+            // we've already said why
+            Ok(()) if !state.lock().unwrap().is_saved() => ERROR_STATUS_FUSE,
             Ok(()) => {
                 info!("unmounted");
                 0
