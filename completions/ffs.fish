@@ -29,6 +29,7 @@ complete -c ffs -l unpadded -d 'Don\'t pad the numeric names of list elements wi
 complete -c ffs -l readonly -d 'Mounted filesystem will be readonly'
 complete -c ffs -l no-output -d 'Disables output of filesystem (normally on stdout)'
 complete -c ffs -s i -l in-place -d 'Writes the output back over the input file'
+complete -c ffs -l no-swap -d 'Overwrites an existing output file in place, instead of replacing it with a new file'
 complete -c ffs -l pretty -d 'Pretty-print output (may increase size)'
 complete -c ffs -s h -l help -d 'Print help'
 complete -c ffs -s V -l version -d 'Print version'

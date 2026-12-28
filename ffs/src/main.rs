@@ -98,6 +98,12 @@ fn ffs_cli() -> Command {
 
         )
         .arg(
+            Arg::new("NOSWAP")
+                .help("Overwrites an existing output file in place, instead of replacing it with a new file")
+                .long("no-swap")
+                .action(ArgAction::SetTrue)
+        )
+        .arg(
             Arg::new("SOURCE_FORMAT")
                 .help("Specify the source format explicitly (by default, automatically inferred from filename extension)")
                 .long("source")
@@ -155,6 +161,7 @@ pub fn config_from_ffs_args() -> Config {
     config.pad_element_names = !args.get_flag("UNPADDED");
     config.read_only = args.get_flag("READONLY");
     config.pretty = args.get_flag("PRETTY");
+    config.swap = !args.get_flag("NOSWAP");
 
     // perms
     config.filemode = match u16::from_str_radix(args.get_one::<String>("FILEMODE").unwrap(), 8) {

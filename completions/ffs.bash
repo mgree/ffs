@@ -23,7 +23,7 @@ _ffs() {
 
     case "${cmd}" in
         ffs)
-            opts="-q -d -u -g -o -i -s -t -m -h -V --completions --quiet --time --debug --no-xattr --munge --exact --strict --eager --uid --gid --mode --dirmode --unpadded --readonly --output --no-output --in-place --source --target --pretty --mount --new --help --version"
+            opts="-q -d -u -g -o -i -s -t -m -h -V --completions --quiet --time --debug --no-xattr --munge --exact --strict --eager --uid --gid --mode --dirmode --unpadded --readonly --output --no-output --in-place --no-swap --source --target --pretty --mount --new --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

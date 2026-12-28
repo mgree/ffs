@@ -41,6 +41,12 @@ Don\(aqt output the packed data (normally on stdout)
 \-\-no\-xattr
 Ignore extended attributes, inferring all types automatically
 .TP
+\-\-no\-swap
+Overwrite an existing output file in place, instead of replacing it with
+a new file (see \f[I]\-\-output\f[R]).
+Any other hard links to it get the new contents, too, but a crash while
+saving can lose the old ones.
+.TP
 \-\-pretty
 Pretty\-print output (may increase size)
 .TP
@@ -107,6 +113,21 @@ with NUL or \(aq/\(aq in them will simply be dropped (with a warning).
 .TP
 \-o, \-\-output \f[I]OUTPUT\f[R]
 Sets the output file (defaults to stdout)
+.RS
+.PP
+An existing file is replaced only once the new contents are complete, so
+an error won\(aqt lose what was there.
+To do this, \f[I]pack\f[R] writes to a temporary file in the same
+directory.
+If that\(aqs not possible, \f[I]pack\f[R] overwrites the file instead;
+\f[I]\-\-no\-swap\f[R] makes it always do so.
+If \f[I]pack\f[R] is killed while saving, it can leave the temporary
+file behind; it\(aqs named like \f[I].out.json.ffs\-1234\-0\f[R] and is
+safe to delete.
+.PP
+Replacing a file that has other hard links leaves them with the old
+contents (with a warning).
+.RE
 .TP
 \-t, \-\-target \f[I]TARGET_FORMAT\f[R]
 Specify the output format explicitly.

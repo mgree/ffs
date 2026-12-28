@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::Format;
+use crate::output::OutputWriter;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use clap_complete::{Shell, generate};
 use tracing::{debug, warn};
@@ -107,6 +108,7 @@ pub struct Config {
     pub read_only: bool,
     pub input: Input,
     pub output: Output,
+    pub swap: bool,
     pub pretty: bool,
     pub timing: bool,
     pub mount: Option<PathBuf>,
@@ -290,21 +292,22 @@ impl Config {
 
     /// Generate a writer for output
     ///
-    /// A return of `None` means no output should be provided
-    pub fn output_writer(&self) -> io::Result<Option<Box<dyn io::Write>>> {
+    /// A return of `None` means no output should be provided. The output isn't
+    /// saved until you call `OutputWriter::commit`.
+    pub fn output_writer(&self) -> io::Result<Option<OutputWriter>> {
         match &self.output {
             Output::Stdout => {
                 debug!("outputting on STDOUT");
-                Ok(Some(Box::new(io::stdout())))
+                Ok(Some(OutputWriter::stdout()))
             }
             Output::File(path) => {
                 debug!("output {}", path.display());
-                let file = File::create(path).map_err(|e| {
+                let writer = OutputWriter::file(path, self.swap).map_err(|e| {
                     let path = path.display();
                     let msg = format!("Unable to open {path} for output: {e}");
                     io::Error::new(e.kind(), msg)
                 })?;
-                Ok(Some(Box::new(file)))
+                Ok(Some(writer))
             }
             Output::Quiet => {
                 debug!("no output path, skipping");
@@ -336,6 +339,7 @@ impl Default for Config {
             read_only: false,
             input: Input::Stdin,
             output: Output::Stdout,
+            swap: true,
             pretty: false,
             timing: false,
             mount: None,

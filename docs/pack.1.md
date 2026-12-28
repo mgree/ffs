@@ -41,6 +41,12 @@ recorded (see **Data model** below).
 
 : Ignore extended attributes, inferring all types automatically
 
+--no-swap
+
+: Overwrite an existing output file in place, instead of replacing it
+  with a new file (see *--output*). Any other hard links to it get the
+  new contents, too, but a crash while saving can lose the old ones.
+
 --pretty
 
 : Pretty-print output (may increase size)
@@ -111,6 +117,16 @@ recorded (see **Data model** below).
 -o, --output *OUTPUT*
 
 : Sets the output file (defaults to stdout)
+
+  An existing file is replaced only once the new contents are complete,
+  so an error won't lose what was there. To do this, *pack* writes to a
+  temporary file in the same directory. If that's not possible, *pack*
+  overwrites the file instead; *--no-swap* makes it always do so. If
+  *pack* is killed while saving, it can leave the temporary file behind;
+  it's named like *.out.json.ffs-1234-0* and is safe to delete.
+
+  Replacing a file that has other hard links leaves them with the old
+  contents (with a warning).
 
 -t, --target *TARGET_FORMAT*
 
