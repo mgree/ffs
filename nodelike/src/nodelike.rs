@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::io;
 use std::str::FromStr;
 
+use base64::display::Base64Display;
+use base64::engine::general_purpose::{GeneralPurpose, STANDARD};
 use tracing::debug;
 
 use super::config::Config;
@@ -176,9 +178,17 @@ pub enum Layer<'a, V: Nodelike, T> {
     Value(V::Ref<'a>),
     /// A value made for the occasion, which shouldn't have children.
     Leaf(V),
+    /// Binary data, which gets written as a base64 string.
+    Bytes(Cow<'a, [u8]>),
     List(Vec<T>),
     /// Written in order; the names should be unique.
     Map(Vec<(String, T)>),
+}
+
+/// Encodes as it's displayed. There's nothing in base64 to escape, so you can put
+/// quotes around it in any format.
+fn base64(bytes: &[u8]) -> Base64Display<'_, 'static, GeneralPurpose> {
+    Base64Display::new(bytes, &STANDARD)
 }
 
 /// Values that can be converted to a `Node`, which can be in turn processed by
@@ -246,11 +256,6 @@ where
         }
     }
 
-    fn from_bytes<T>(v: T, config: &Config) -> Self
-    where
-        Self: Sized,
-        T: AsRef<[u8]>;
-
     /// Converts from a string.
     ///
     /// Should never be called when `typ == Typ::Bytes`.
@@ -297,7 +302,6 @@ impl Format {
 /// JSON Nodelike implementation
 pub mod json {
     use super::*;
-    use base64::Engine as _;
     use serde::ser::{Error, Serialize, Serializer};
     pub use serde_json::Value;
 
@@ -308,6 +312,7 @@ pub mod json {
             match self.0.layer().map_err(S::Error::custom)? {
                 Layer::Value(v) => v.serialize(serializer),
                 Layer::Leaf(v) => v.serialize(serializer),
+                Layer::Bytes(bytes) => serializer.collect_str(&base64(&bytes)),
                 Layer::List(ts) => serializer.collect_seq(ts.iter().map(SerializeTree)),
                 Layer::Map(fts) => {
                     serializer.collect_map(fts.iter().map(|(f, t)| (f, SerializeTree(t))))
@@ -363,11 +368,12 @@ pub mod json {
                 Value::Array(vs) => Node::List(vs.iter().collect()),
                 Value::Object(fvs) => Node::Map(fvs.iter().map(|(f, v)| (f.clone(), v)).collect()),
                 Value::String(s) => Node::String(Typ::String, s.into()),
-                // cheap to copy
+                // numbers, booleans, and nulls are cheap to copy
                 leaf => match leaf.clone().node(config) {
                     Node::String(typ, s) => Node::String(typ, s.into()),
-                    Node::Bytes(b) => Node::Bytes(b),
-                    Node::List(_) | Node::Map(_) => unreachable!("leaf with children"),
+                    Node::Bytes(_) | Node::List(_) | Node::Map(_) => {
+                        unreachable!("only strings are left")
+                    }
                 },
             }
         }
@@ -431,13 +437,6 @@ pub mod json {
             }
         }
 
-        fn from_bytes<T>(contents: T, _config: &Config) -> Self
-        where
-            T: AsRef<[u8]>,
-        {
-            Value::String(base64::engine::general_purpose::STANDARD.encode(contents))
-        }
-
         fn from_list_dir(files: Vec<Self>, _config: &Config) -> Self {
             Value::Array(files)
         }
@@ -479,7 +478,6 @@ pub mod json {
 /// TOML Nodelike implementation
 pub mod toml {
     use super::*;
-    use base64::Engine;
     use serde_toml::Value as Toml;
     use toml_writer::ToTomlKey;
 
@@ -557,6 +555,7 @@ pub mod toml {
                 Layer::Value(Toml::Array(_)) | Layer::List(_) => {
                     return Err(io::Error::other("unsupported array type"));
                 }
+                Layer::Bytes(_) => return Err(io::Error::other("unsupported string type")),
                 Layer::Value(&ref v) | Layer::Leaf(Value(ref v)) => {
                     let typ = v.type_str();
                     return Err(io::Error::other(format!("unsupported {typ} type")));
@@ -614,7 +613,9 @@ pub mod toml {
                 Layer::List(ts) => ts
                     .iter()
                     .try_for_each(|t| self.table(t.layer()?, path, true)),
-                Layer::Leaf(_) | Layer::Map(_) => unreachable!("not an array"),
+                Layer::Leaf(_) | Layer::Bytes(_) | Layer::Map(_) => {
+                    unreachable!("not an array")
+                }
             }
         }
 
@@ -642,6 +643,10 @@ pub mod toml {
                 }
                 Layer::Value(v) => write!(self.writer, "{v}"),
                 Layer::Leaf(Value(v)) => write!(self.writer, "{v}"),
+                Layer::Bytes(bytes) => {
+                    let contents = base64(&bytes);
+                    write!(self.writer, "\"{contents}\"")
+                }
                 Layer::List(ts) => {
                     let multiline = self.pretty && ts.len() > 1;
                     write!(self.writer, "[")?;
@@ -684,7 +689,7 @@ pub mod toml {
         match layer {
             Layer::Value(Toml::Array(vs)) => !vs.is_empty() && vs.iter().all(Toml::is_table),
             Layer::List(ts) => !ts.is_empty() && ts.iter().all(Tree::is_map),
-            Layer::Value(_) | Layer::Leaf(_) | Layer::Map(_) => false,
+            Layer::Value(_) | Layer::Leaf(_) | Layer::Bytes(_) | Layer::Map(_) => false,
         }
     }
 
@@ -736,11 +741,12 @@ pub mod toml {
                 Toml::Array(vs) => Node::List(vs.iter().collect()),
                 Toml::Table(fvs) => Node::Map(fvs.iter().map(|(f, v)| (f.clone(), v)).collect()),
                 Toml::String(s) => Node::String(Typ::String, s.into()),
-                // cheap to copy
+                // numbers, booleans, and dates are cheap to copy
                 leaf => match Value(leaf.clone()).node(config) {
                     Node::String(typ, s) => Node::String(typ, s.into()),
-                    Node::Bytes(b) => Node::Bytes(b),
-                    Node::List(_) | Node::Map(_) => unreachable!("leaf with children"),
+                    Node::Bytes(_) | Node::List(_) | Node::Map(_) => {
+                        unreachable!("only strings are left")
+                    }
                 },
             }
         }
@@ -812,15 +818,6 @@ pub mod toml {
             };
 
             Value(v)
-        }
-
-        fn from_bytes<T>(contents: T, _config: &Config) -> Self
-        where
-            T: AsRef<[u8]>,
-        {
-            Value(Toml::String(
-                base64::engine::general_purpose::STANDARD.encode(contents),
-            ))
         }
 
         fn from_list_dir(files: Vec<Self>, _config: &Config) -> Self {
@@ -970,7 +967,6 @@ pub mod toml {
 /// YAML Nodelike implementation
 pub mod yaml {
     use super::*;
-    use base64::Engine;
     use std::hash::{Hash, Hasher};
     use yaml_rust::Yaml;
 
@@ -1068,6 +1064,11 @@ pub mod yaml {
                 let nested = Nested { value, level };
                 write!(writer, "{nested}")
             }
+            // always quoted, since unquoted base64 could look like (say) a number
+            Layer::Bytes(bytes) => {
+                let contents = base64(bytes);
+                write!(writer, "\"{contents}\"")
+            }
             Layer::List(ts) if ts.is_empty() => write!(writer, "[]"),
             Layer::List(ts) => {
                 for (i, t) in ts.iter().enumerate() {
@@ -1093,7 +1094,7 @@ pub mod yaml {
 
                     let layer = t.layer()?;
                     let is_block = match &layer {
-                        Layer::Leaf(_) => false,
+                        Layer::Leaf(_) | Layer::Bytes(_) => false,
                         Layer::Value(v) => match v {
                             Yaml::Array(vs) => !vs.is_empty(),
                             Yaml::Hash(fvs) => !fvs.is_empty(),
@@ -1210,7 +1211,8 @@ pub mod yaml {
                         .collect(),
                 ),
                 Yaml::String(s) => Node::String(Typ::String, s.into()),
-                // cheap to copy
+                // everything else is small (bytes here are just our placeholders for
+                // aliases and bad values)
                 leaf => match Value(leaf.clone()).node(config) {
                     Node::String(typ, s) => Node::String(typ, s.into()),
                     Node::Bytes(b) => Node::Bytes(b),
@@ -1288,15 +1290,6 @@ pub mod yaml {
                 }
                 Typ::String => Value(Yaml::String(contents)),
             }
-        }
-
-        fn from_bytes<T>(contents: T, _config: &Config) -> Self
-        where
-            T: AsRef<[u8]>,
-        {
-            Value(Yaml::String(
-                base64::engine::general_purpose::STANDARD.encode(contents),
-            ))
         }
 
         fn from_list_dir(vs: Vec<Self>, _config: &Config) -> Self {

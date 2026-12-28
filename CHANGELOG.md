@@ -24,6 +24,7 @@
   go, instead of building a copy of all of the data first, and
   `ffs` converts between formats without loading everything.
 * YAML output ends with a newline.
+* Always put quotes around binary files' contents (in base64) in YAML.
 * Send `ffs` a `SIGUSR1` to reload its input file and a `SIGUSR2` to save
   without unmounting.
   
