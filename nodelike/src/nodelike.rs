@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::str::FromStr;
@@ -143,9 +144,10 @@ impl Format {
 }
 
 /// The ffs data model; it represents just one layer---lists and maps are
-/// parameterized over the underlying value type V.
-pub enum Node<V> {
-    String(Typ, String),
+/// parameterized over the underlying value type V. (Strings are too, so that
+/// they can be borrowed.)
+pub enum Node<V, S = String> {
+    String(Typ, S),
     Bytes(Vec<u8>),
 
     List(Vec<V>),
@@ -157,11 +159,30 @@ pub enum Node<V> {
     Map(Vec<(String, V)>),
 }
 
+/// Something that can be written out as a value of type `V`, without having to
+/// build the whole value first; see `Nodelike::write_tree`.
+///
+/// Each `T` is a handle on one node (say, an inode number or a path).
+pub trait Tree<V>: Sized {
+    fn layer(&self) -> io::Result<Layer<'_, V, Self>>;
+}
+
+/// The outermost layer of a `Tree`.
+pub enum Layer<'a, V, T> {
+    /// An existing value, which could be anything.
+    Value(&'a V),
+    /// A value made for the occasion, which shouldn't have children.
+    Leaf(V),
+    List(Vec<T>),
+    /// Written in order; the names should be unique.
+    Map(Vec<(String, T)>),
+}
+
 /// Values that can be converted to a `Node`, which can be in turn processed by
 /// the worklist algorithm
 pub trait Nodelike
 where
-    Self: std::fmt::Debug + std::fmt::Display + Sync + Send,
+    Self: std::fmt::Debug + std::fmt::Display + Sync + Send + 'static,
 {
     /// Number of "nodes" in the given value. This should correspond to the
     /// number of inodes needed to accommodate the value.
@@ -180,10 +201,26 @@ where
     where
         Self: Sized;
 
+    /// A borrowed value, so that we can look inside without copying.
+    type Ref<'a>: Copy
+    where
+        Self: Sized;
+
+    fn as_ref(&self) -> Self::Ref<'_>
+    where
+        Self: Sized;
+
+    /// Just like `node`, but borrowing the children and strings.
+    ///
+    /// Strings don't get a newline at the end, since saving would remove it.
+    fn node_ref<'a>(value: Self::Ref<'a>, config: &Config) -> Node<Self::Ref<'a>, Cow<'a, str>>
+    where
+        Self: Sized;
+
     /// Boxes the children returned by `node`, for use in format-agnostic contexts.
     fn node_boxed(self: Box<Self>, config: &Config) -> Node<Box<dyn Nodelike>>
     where
-        Self: Sized + 'static,
+        Self: Sized,
     {
         match (*self).node(config) {
             Node::String(t, s) => Node::String(t, s),
@@ -226,6 +263,16 @@ where
 
     /// Saving, with optional pretty printing
     fn to_writer(&self, writer: &mut dyn io::Write, pretty: bool) -> io::Result<()>;
+
+    /// Saving something that isn't (entirely) a value yet. The output is the
+    /// same as building the value and calling `to_writer`.
+    fn write_tree<T: Tree<Self>>(
+        tree: &T,
+        writer: &mut dyn io::Write,
+        config: &Config,
+    ) -> io::Result<()>
+    where
+        Self: Sized;
 }
 
 impl Format {
@@ -243,7 +290,23 @@ impl Format {
 pub mod json {
     use super::*;
     use base64::Engine as _;
+    use serde::ser::{Error, Serialize, Serializer};
     pub use serde_json::Value;
+
+    struct SerializeTree<'a, T>(&'a T);
+
+    impl<T: Tree<Value>> Serialize for SerializeTree<'_, T> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match self.0.layer().map_err(S::Error::custom)? {
+                Layer::Value(v) => v.serialize(serializer),
+                Layer::Leaf(v) => v.serialize(serializer),
+                Layer::List(ts) => serializer.collect_seq(ts.iter().map(SerializeTree)),
+                Layer::Map(fts) => {
+                    serializer.collect_map(fts.iter().map(|(f, t)| (f, SerializeTree(t))))
+                }
+            }
+        }
+    }
 
     impl Nodelike for Value {
         /// `Value::Object` and `Value::Array` map to directories; everything else is a
@@ -271,16 +334,33 @@ pub mod json {
                 Value::Bool(b) => Node::String(Typ::Boolean, format!("{b}{nl}")),
                 Value::Number(n) => Node::String(Typ::Float, format!("{n}{nl}")),
                 Value::String(s) => {
-                    if config.try_decode_base64
-                        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&s)
-                    {
-                        return Node::Bytes(bytes);
-                    }
-
                     Node::String(Typ::String, if s.ends_with('\n') { s } else { s + nl })
                 }
                 Value::Array(vs) => Node::List(vs),
                 Value::Object(fvs) => Node::Map(fvs.into_iter().collect()),
+            }
+        }
+
+        type Ref<'a> = &'a Value;
+
+        fn as_ref(&self) -> &Value {
+            self
+        }
+
+        fn node_ref<'a>(
+            value: Self::Ref<'a>,
+            config: &Config,
+        ) -> Node<Self::Ref<'a>, Cow<'a, str>> {
+            match value {
+                Value::Array(vs) => Node::List(vs.iter().collect()),
+                Value::Object(fvs) => Node::Map(fvs.iter().map(|(f, v)| (f.clone(), v)).collect()),
+                Value::String(s) => Node::String(Typ::String, s.into()),
+                // cheap to copy
+                leaf => match leaf.clone().node(config) {
+                    Node::String(typ, s) => Node::String(typ, s.into()),
+                    Node::Bytes(b) => Node::Bytes(b),
+                    Node::List(_) | Node::Map(_) => unreachable!("leaf with children"),
+                },
             }
         }
 
@@ -362,6 +442,20 @@ pub mod json {
             }
             Ok(())
         }
+
+        fn write_tree<T: Tree<Self>>(
+            tree: &T,
+            writer: &mut dyn io::Write,
+            config: &Config,
+        ) -> io::Result<()> {
+            if config.pretty {
+                serde_json::to_writer_pretty(writer, &SerializeTree(tree))?;
+            } else {
+                serde_json::to_writer(writer, &SerializeTree(tree))?;
+            }
+            Ok(())
+        }
+
         fn from_reader(reader: impl io::Read) -> io::Result<Self> {
             // serde_json reads a byte at a time
             Ok(serde_json::from_reader(io::BufReader::new(reader))?)
@@ -403,6 +497,19 @@ pub mod toml {
         }
     }
 
+    fn build<T: Tree<Value>>(tree: &T) -> io::Result<Toml> {
+        Ok(match tree.layer()? {
+            Layer::Value(v) => v.0.clone(),
+            Layer::Leaf(v) => v.0,
+            Layer::List(ts) => Toml::Array(ts.iter().map(build).collect::<io::Result<_>>()?),
+            Layer::Map(fts) => Toml::Table(
+                fts.into_iter()
+                    .map(|(f, t)| Ok((f, build(&t)?)))
+                    .collect::<io::Result<_>>()?,
+            ),
+        })
+    }
+
     impl Nodelike for Value {
         fn is_dir(&self) -> bool {
             match self.0 {
@@ -428,18 +535,35 @@ pub mod toml {
                 Toml::Float(n) => Node::String(Typ::Float, format!("{n}{nl}")),
                 Toml::Integer(n) => Node::String(Typ::Integer, format!("{n}{nl}")),
                 Toml::String(s) => {
-                    if config.try_decode_base64
-                        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&s)
-                    {
-                        return Node::Bytes(bytes);
-                    }
-
                     Node::String(Typ::String, if s.ends_with('\n') { s } else { s + nl })
                 }
                 Toml::Array(vs) => Node::List(vs.into_iter().map(Value).collect()),
                 Toml::Table(fvs) => {
                     Node::Map(fvs.into_iter().map(|(f, v)| (f, Value(v))).collect())
                 }
+            }
+        }
+
+        type Ref<'a> = &'a Toml;
+
+        fn as_ref(&self) -> &Toml {
+            &self.0
+        }
+
+        fn node_ref<'a>(
+            value: Self::Ref<'a>,
+            config: &Config,
+        ) -> Node<Self::Ref<'a>, Cow<'a, str>> {
+            match value {
+                Toml::Array(vs) => Node::List(vs.iter().collect()),
+                Toml::Table(fvs) => Node::Map(fvs.iter().map(|(f, v)| (f.clone(), v)).collect()),
+                Toml::String(s) => Node::String(Typ::String, s.into()),
+                // cheap to copy
+                leaf => match Value(leaf.clone()).node(config) {
+                    Node::String(typ, s) => Node::String(typ, s.into()),
+                    Node::Bytes(b) => Node::Bytes(b),
+                    Node::List(_) | Node::Map(_) => unreachable!("leaf with children"),
+                },
             }
         }
 
@@ -544,6 +668,16 @@ pub mod toml {
             .map_err(io::Error::other)?;
             writer.write_all(text.as_bytes())
         }
+
+        /// The `toml` crate needs the whole value (and makes a string of the whole
+        /// output), so we build it after all.
+        fn write_tree<T: Tree<Self>>(
+            tree: &T,
+            writer: &mut dyn io::Write,
+            config: &Config,
+        ) -> io::Result<()> {
+            Value(build(tree)?).to_writer(writer, config.pretty)
+        }
     }
 }
 
@@ -573,6 +707,121 @@ pub mod yaml {
     impl Default for Value {
         fn default() -> Self {
             Value(Yaml::Null)
+        }
+    }
+
+    /// Displays a value for use inside of a larger one: without the leading
+    /// `---`, and with everything after the first line indented.
+    struct Nested<'a> {
+        value: &'a Yaml,
+        level: usize,
+    }
+
+    impl std::fmt::Display for Nested<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            struct Indenter<'a, 'b> {
+                f: &'a mut std::fmt::Formatter<'b>,
+                level: usize,
+                in_header: bool,
+            }
+
+            impl std::fmt::Write for Indenter<'_, '_> {
+                fn write_str(&mut self, mut s: &str) -> std::fmt::Result {
+                    if self.in_header {
+                        let Some((_, rest)) = s.split_once('\n') else {
+                            return Ok(());
+                        };
+                        self.in_header = false;
+                        s = rest;
+                    }
+
+                    // newlines in strings are escaped, so these are all ours
+                    for line in s.split_inclusive('\n') {
+                        self.f.write_str(line)?;
+                        if line.ends_with('\n') {
+                            let indent = Indent(self.level);
+                            write!(self.f, "{indent}")?;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+
+            let mut writer = Indenter {
+                f,
+                level: self.level,
+                in_header: true,
+            };
+            yaml_rust::YamlEmitter::new(&mut writer)
+                .dump(self.value)
+                .map_err(|_| std::fmt::Error)
+        }
+    }
+
+    struct Indent(usize);
+
+    impl std::fmt::Display for Indent {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let width = self.0 * 2;
+            write!(f, "{:width$}", "")
+        }
+    }
+
+    /// Writes a tree just as `YamlEmitter` would write its value (which needs to
+    /// have all of it at once).
+    fn emit<T: Tree<Value>>(
+        layer: &Layer<'_, Value, T>,
+        writer: &mut dyn io::Write,
+        level: usize,
+    ) -> io::Result<()> {
+        match layer {
+            Layer::Value(Value(value)) | Layer::Leaf(Value(value)) => {
+                let nested = Nested { value, level };
+                write!(writer, "{nested}")
+            }
+            Layer::List(ts) if ts.is_empty() => write!(writer, "[]"),
+            Layer::List(ts) => {
+                for (i, t) in ts.iter().enumerate() {
+                    if i > 0 {
+                        let indent = Indent(level);
+                        write!(writer, "\n{indent}")?;
+                    }
+                    write!(writer, "- ")?;
+                    emit(&t.layer()?, writer, level + 1)?;
+                }
+                Ok(())
+            }
+            Layer::Map(fts) if fts.is_empty() => write!(writer, "{{}}"),
+            Layer::Map(fts) => {
+                for (i, (f, t)) in fts.iter().enumerate() {
+                    if i > 0 {
+                        let indent = Indent(level);
+                        write!(writer, "\n{indent}")?;
+                    }
+                    let value = &Yaml::String(f.clone());
+                    let name = Nested { value, level };
+                    write!(writer, "{name}:")?;
+
+                    let layer = t.layer()?;
+                    let is_block = match &layer {
+                        Layer::Value(Value(v)) | Layer::Leaf(Value(v)) => match v {
+                            Yaml::Array(vs) => !vs.is_empty(),
+                            Yaml::Hash(fvs) => !fvs.is_empty(),
+                            _ => false,
+                        },
+                        Layer::List(ts) => !ts.is_empty(),
+                        Layer::Map(fts) => !fts.is_empty(),
+                    };
+                    if is_block {
+                        let indent = Indent(level + 1);
+                        write!(writer, "\n{indent}")?;
+                    } else {
+                        write!(writer, " ")?;
+                    }
+                    emit(&layer, writer, level + 1)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -639,12 +888,6 @@ pub mod yaml {
                 Yaml::Real(s) => Node::String(Typ::Float, s + nl),
                 Yaml::Integer(n) => Node::String(Typ::Integer, format!("{n}{nl}")),
                 Yaml::String(s) => {
-                    if config.try_decode_base64
-                        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&s)
-                    {
-                        return Node::Bytes(bytes);
-                    }
-
                     Node::String(Typ::String, if s.ends_with('\n') { s } else { s + nl })
                 }
                 Yaml::Array(vs) => Node::List(vs.into_iter().map(Value).collect()),
@@ -656,6 +899,33 @@ pub mod yaml {
                 // ??? 2021-06-21 support aliases w/hard links?
                 Yaml::Alias(n) => Node::Bytes(format!("alias{n}{nl}").into_bytes()),
                 Yaml::BadValue => Node::Bytes("bad YAML value".into()),
+            }
+        }
+
+        type Ref<'a> = &'a Yaml;
+
+        fn as_ref(&self) -> &Yaml {
+            &self.0
+        }
+
+        fn node_ref<'a>(
+            value: Self::Ref<'a>,
+            config: &Config,
+        ) -> Node<Self::Ref<'a>, Cow<'a, str>> {
+            match value {
+                Yaml::Array(vs) => Node::List(vs.iter().collect()),
+                Yaml::Hash(fvs) => Node::Map(
+                    fvs.iter()
+                        .map(|(f, v)| (yaml_key_to_string(f.clone()), v))
+                        .collect(),
+                ),
+                Yaml::String(s) => Node::String(Typ::String, s.into()),
+                // cheap to copy
+                leaf => match Value(leaf.clone()).node(config) {
+                    Node::String(typ, s) => Node::String(typ, s.into()),
+                    Node::Bytes(b) => Node::Bytes(b),
+                    Node::List(_) | Node::Map(_) => unreachable!("leaf with children"),
+                },
             }
         }
 
@@ -752,10 +1022,88 @@ pub mod yaml {
         }
 
         fn to_writer(&self, writer: &mut dyn io::Write, _pretty: bool) -> io::Result<()> {
-            let mut text = String::new();
-            let mut emitter = yaml_rust::YamlEmitter::new(&mut text);
-            emitter.dump(&self.0).map_err(io::Error::other)?;
-            writer.write_all(text.as_bytes())
+            write!(writer, "{self}")
+        }
+
+        fn write_tree<T: Tree<Self>>(
+            tree: &T,
+            writer: &mut dyn io::Write,
+            _config: &Config,
+        ) -> io::Result<()> {
+            writeln!(writer, "---")?;
+            emit(&tree.layer()?, writer, 0)?;
+            writeln!(writer)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Part of a value, broken into lists and maps for the first `depth`
+        /// levels, but whole below that.
+        struct Pieces {
+            value: Value,
+            depth: usize,
+        }
+
+        impl Tree<Value> for Pieces {
+            fn layer(&self) -> io::Result<Layer<'_, Value, Self>> {
+                let Some(depth) = self.depth.checked_sub(1) else {
+                    return Ok(Layer::Value(&self.value));
+                };
+                let child = |v: &Yaml| Pieces {
+                    value: Value(v.clone()),
+                    depth,
+                };
+                Ok(match &self.value.0 {
+                    Yaml::Array(vs) => Layer::List(vs.iter().map(child).collect()),
+                    Yaml::Hash(fvs) => Layer::Map(
+                        fvs.iter()
+                            .map(|(f, v)| (f.as_str().unwrap().to_string(), child(v)))
+                            .collect(),
+                    ),
+                    leaf => Layer::Leaf(Value(leaf.clone())),
+                })
+            }
+        }
+
+        #[test]
+        fn writes_what_yaml_rust_would() {
+            let samples = [
+                // scalars, some of which need quotes to stay strings
+                "plain",
+                "~",
+                "[1, -7, 1.5, 1e300, .inf, .nan, true, false, null]",
+                r#"["", " ", "1", "1.5", "true", "null", "~", "yes", "0x1f", "1979-05-27"]"#,
+                r##"["- a", "a: b", "#c", "[d]", "{e}", "&f", "*g", "!h", "'", "\"", "\\", "é"]"##,
+                r#"["two\nlines", "trailing\n", "\n", "\t", "\u0001"]"#,
+                // keys that need quotes
+                r##"{"": 1, "1": 2, "true": 3, "a: b": 4, "#": 5, "two\nlines": 6, "é": 7, "d e": 8}"##,
+                // empty lists and maps
+                "[]",
+                "{}",
+                "[[], {}, [[]], [{}]]",
+                "{a: [], b: {}, c: {d: []}, e: {f: {}}}",
+                // nesting
+                "[[1, 2], [[3], [4, [5, 6]]], 7]",
+                "[{a: 1, b: 2}, {c: {d: 3, e: 4}, f: [5, 6]}, {g: [{h: 7, i: 8}]}]",
+                "{a: {b: {c: {d: 1, e: 2}, f: 3}, g: 4}, h: 5}",
+                r#"{a: [1, [2, "3\n"], {b: 4, "5": [6, {c: "7", d: []}]}], e: "two\nlines"}"#,
+            ];
+
+            for sample in samples {
+                let value = Value::from_reader(sample.as_bytes()).unwrap();
+                let expected = format!("{value}\n");
+                for depth in 0..8 {
+                    let value = value.clone();
+                    let mut out = Vec::new();
+                    Value::write_tree(&Pieces { value, depth }, &mut out, &Config::default())
+                        .unwrap();
+                    let out = String::from_utf8(out).unwrap();
+                    assert_eq!(out, expected, "{sample} at depth {depth}");
+                }
+            }
         }
     }
 }

@@ -163,6 +163,11 @@ pack -o named/out.json named || fail inside_status
 contains named/out.json "$NEW" || fail inside
 rm named/out.json
 
+# ... and our temporary file doesn't stop that from being a list
+pack -o list/out.json list || fail inside_list_status
+contains list/out.json '["elt"]' || fail inside_list
+rm list/out.json
+
 # not everything is a regular file
 mkfifo fifo
 cat fifo >from_fifo &

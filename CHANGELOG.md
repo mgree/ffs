@@ -20,6 +20,10 @@
   complete, instead of overwriting it in place, so a failed save doesn't
   lose the old contents. Other hard links to the file keep the old
   contents; `--no-swap` overwrites the file in place, as before.
+* Save faster and use less memory: `ffs` and `pack` write JSON and YAML
+  as they go, instead of building a copy of all of the data first, and
+  `ffs` converts between formats without loading everything.
+* YAML output ends with a newline.
   
 ## 0.2.0 - 2026-12-10
 

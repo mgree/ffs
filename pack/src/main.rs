@@ -1,10 +1,9 @@
-use std::fs;
-
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::io::BufReader;
-use std::io::Error;
-use std::io::Read;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
@@ -22,7 +21,9 @@ use tracing::debug;
 use tracing::{error, warn};
 
 use nodelike::Format;
+use nodelike::Layer;
 use nodelike::Nodelike;
+use nodelike::Tree;
 use nodelike::Typ;
 use nodelike::config::Config;
 use nodelike::config::Symlink;
@@ -222,37 +223,46 @@ pub struct SymlinkMapData {
     is_broken: bool,
 }
 
-pub struct Pack {
+pub struct Pack<'a> {
+    config: &'a Config,
     // mapping of symlink to:
     // PathBuf of link destination
     // bool of whether symlink chain ends in a broken link
-    pub symlinks: HashMap<PathBuf, SymlinkMapData>,
+    symlinks: RefCell<HashMap<PathBuf, SymlinkMapData>>,
+    /// Our own temporary output file, which could be in the directory we're
+    /// packing.
+    temp_name: Option<OsString>,
+}
+
+/// A file or directory to be packed. We only look inside when writing it out.
+struct PackTree<'a> {
+    pack: &'a Pack<'a>,
+    path: PathBuf,
+    kind: Kind,
     depth: u32,
 }
 
-impl Default for Pack {
-    fn default() -> Self {
-        Self::new()
-    }
+enum Kind {
+    Named,
+    List,
+    File(Typ),
 }
 
-impl Pack {
-    pub fn new() -> Self {
+impl<'a> Pack<'a> {
+    pub fn new(config: &'a Config, temp_name: Option<OsString>) -> Self {
         Self {
-            symlinks: HashMap::new(),
-            depth: 0,
+            config,
+            symlinks: RefCell::new(HashMap::new()),
+            temp_name,
         }
     }
 
-    pub fn pack<V>(&mut self, path: PathBuf, config: &Config) -> std::io::Result<Option<V>>
-    where
-        V: Nodelike + std::fmt::Display + Default,
-    {
+    /// Works out how to pack a path. A return of `None` means to skip it.
+    fn tree(&'a self, path: PathBuf, depth: u32) -> io::Result<Option<PackTree<'a>>> {
+        let config = self.config;
+
         // don't continue packing if max depth is reached
-        if config
-            .max_depth
-            .is_some_and(|max_depth| self.depth > max_depth)
-        {
+        if config.max_depth.is_some_and(|max_depth| depth > max_depth) {
             return Ok(None);
         }
 
@@ -266,12 +276,15 @@ impl Pack {
                     return Ok(None);
                 }
                 Symlink::Follow => {
+                    let symlinks = &mut *self.symlinks.borrow_mut();
                     let mut link_trail = Vec::new();
                     let mut link_follower = path.clone();
                     while link_follower.is_symlink() {
                         if link_trail.contains(&link_follower) {
-                            error!("Symlink loop detected at {}.", link_follower.display());
-                            std::process::exit(ERROR_STATUS_FUSE);
+                            let link = link_follower.display();
+                            return Err(io::Error::other(format!(
+                                "Symlink loop detected at {link}."
+                            )));
                         }
                         link_trail.push(link_follower.clone());
 
@@ -297,9 +310,9 @@ impl Pack {
 
                         // add the link to the mapping to reduce future read_link calls for each
                         // symlink on the chain.
-                        if !self.symlinks.contains_key(&link_follower) {
+                        if !symlinks.contains_key(&link_follower) {
                             let link = link_follower.read_link()?;
-                            self.symlinks.insert(
+                            symlinks.insert(
                                 link_follower.clone(),
                                 SymlinkMapData {
                                     link: if link.is_absolute() {
@@ -311,26 +324,24 @@ impl Pack {
                                 },
                             );
                         }
-                        if self.symlinks[&link_follower].is_broken {
+                        if symlinks[&link_follower].is_broken {
                             // .1 is a bool to tell if symlink is broken
                             // the symlink either is broken or links to a broken symlink.
                             // stop the traversal immediately and update mapping if possible
                             break;
                         }
-                        link_follower = self.symlinks[&link_follower].link.clone();
+                        link_follower = symlinks[&link_follower].link.clone();
                     }
 
-                    if self.symlinks[link_trail.last().unwrap()].is_broken
-                        || !link_follower.exists()
-                    {
+                    if symlinks[link_trail.last().unwrap()].is_broken || !link_follower.exists() {
                         // the symlink is broken, so don't pack this file.
                         warn!(
                             "The symlink at the end of the chain starting from '{}' is broken.",
                             path.display()
                         );
                         for link in link_trail {
-                            let symlink_map_data = &self.symlinks[&link];
-                            self.symlinks.insert(
+                            let symlink_map_data = &symlinks[&link];
+                            symlinks.insert(
                                 link,
                                 SymlinkMapData {
                                     link: symlink_map_data.link.to_path_buf(),
@@ -344,12 +355,11 @@ impl Pack {
                     // pack reached the actual destination
                     let canonicalized = link_follower.canonicalize()?;
                     if path.starts_with(&canonicalized) {
-                        error!(
-                            "The symlink {} points to some ancestor directory: {}, causing an infinite loop.",
-                            path.display(),
-                            canonicalized.display(),
-                        );
-                        std::process::exit(ERROR_STATUS_FUSE);
+                        let link = path.display();
+                        let ancestor = canonicalized.display();
+                        return Err(io::Error::other(format!(
+                            "The symlink {link} points to some ancestor directory: {ancestor}, causing an infinite loop."
+                        )));
                     }
                     if !config.allow_symlink_escape
                         && !canonicalized.starts_with(config.mount.as_ref().unwrap())
@@ -398,6 +408,7 @@ impl Pack {
             let all_files_begin_with_num = fs::read_dir(path.clone())?
                 .map(|res| res.map(|e| e.path()))
                 .map(|e| e.unwrap().file_name().unwrap().to_str().unwrap().to_owned())
+                .filter(|filename| self.temp_name.as_deref() != Some(OsStr::new(filename)))
                 .all(|filename| {
                     count += 1;
 
@@ -413,146 +424,153 @@ impl Pack {
             };
         }
 
-        // return the value based on determined type
-        match path_type {
-            "named" => {
-                let mut children = fs::read_dir(path.clone())?
-                    .map(|res| res.map(|e| e.path()))
-                    .collect::<Result<Vec<_>, Error>>()?;
-                children.sort_unstable_by(|a, b| a.file_name().cmp(&b.file_name()));
-
-                let mut entries = BTreeMap::new();
-
-                for child in &children {
-                    let child_name = child.file_name().unwrap().to_str().unwrap();
-                    if config.ignored_file(child_name) {
-                        warn!("skipping ignored file {}", child.display());
-                        continue;
-                    }
-                    let name: String;
-                    match xattr::get(child, "user.original_name") {
-                        Ok(Some(original_name)) if config.allow_xattr => {
-                            let old_name = str::from_utf8(&original_name).unwrap();
-                            if !config.valid_name(old_name) {
-                                // original name must have been munged, so restore original
-                                name = old_name.to_string();
-                            } else {
-                                // original name wasn't munged, keep the current name
-                                // in case it was renamed
-                                name = child_name.to_string();
-                            }
-                        }
-                        Ok(_) | Err(_) => {
-                            // use current name because either --no-xattr is set,
-                            // xattr is None, or getting xattr on file (like ._ files) errors
-                            name = child_name.to_string();
-                        }
-                    }
-                    self.depth += 1;
-                    let value = self.pack(child.clone(), config)?;
-                    self.depth -= 1;
-                    if let Some(value) = value {
-                        entries.insert(name, value);
-                    }
+        let kind = match path_type {
+            "named" => Kind::Named,
+            "list" => Kind::List,
+            typ => match Typ::from_str(typ) {
+                Ok(typ) => Kind::File(typ),
+                Err(()) => {
+                    let path = path.display();
+                    return Err(io::Error::other(format!(
+                        "Received undetected and unknown type '{typ}' for file '{path}'"
+                    )));
                 }
+            },
+        };
 
-                Ok(Some(V::from_named_dir(entries, config)))
-            }
-            "list" => {
-                let mut numbers_filenames_paths = fs::read_dir(path.clone())?
-                    .map(|res| res.map(|e| e.path()))
-                    .map(|p| {
-                        (
-                            p.as_ref()
-                                .unwrap()
-                                .file_name()
-                                .unwrap()
-                                .to_str()
-                                .unwrap()
-                                .to_owned(),
-                            p.unwrap(),
-                        )
-                    })
-                    .map(|(filename, p)| {
-                        // store a triple (index, file basename, full pathbuf)
-                        // full pathbuf must be retained for symlink support.
-                        (
-                            // directories forced into being lists may have names
-                            // that don't start with integers; those go last
-                            ListIndex::of(&filename),
-                            // filenames in a directory are guaranteed to be different, so it
-                            // probably is the case that the PathBuf is never compared. Also,
-                            // filename is much shorter than the entire path, so that also saves
-                            // time.
-                            filename,
-                            p,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                numbers_filenames_paths.sort();
+        Ok(Some(PackTree {
+            pack: self,
+            path,
+            kind,
+            depth,
+        }))
+    }
+}
 
-                let mut entries = Vec::with_capacity(numbers_filenames_paths.len());
-                for (_, filename, child) in numbers_filenames_paths {
-                    if config.ignored_file(&filename) {
-                        warn!("skipping ignored file {}", child.display());
-                        continue;
-                    }
-                    self.depth += 1;
-                    let value = self.pack(child, config)?;
-                    self.depth -= 1;
-                    if let Some(value) = value {
-                        entries.push(value);
-                    }
-                }
+impl PackTree<'_> {
+    /// The names and paths of files in this directory, in no particular order.
+    fn files(&self) -> io::Result<Vec<(String, PathBuf)>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&self.path)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if Some(&name) == self.pack.temp_name.as_ref() {
+                continue;
+            }
 
-                Ok(Some(V::from_list_dir(entries, config)))
+            let name = name.to_str().unwrap();
+            if self.pack.config.ignored_file(name) {
+                let path = entry.path();
+                let path = path.display();
+                warn!("skipping ignored file {path}");
+                continue;
             }
-            typ => {
-                if let Ok(t) = Typ::from_str(typ) {
-                    let file = fs::File::open(&path).unwrap();
-                    let mut reader = BufReader::new(&file);
-                    let mut contents: Vec<u8> = Vec::new();
-                    reader.read_to_end(&mut contents).unwrap();
-                    match String::from_utf8(contents.clone()) {
-                        Ok(mut contents) if t != Typ::Bytes => {
-                            if config.add_newlines && contents.ends_with('\n') {
-                                contents.truncate(contents.len() - 1);
-                            }
-                            Ok(Some(V::from_string(t, contents, config)))
-                        }
-                        Ok(_) | Err(_) => Ok(Some(V::from_bytes(contents, config))),
-                    }
-                } else {
-                    error!(
-                        "Received undetected and unknown type '{typ}' for file '{}'",
-                        path.display()
-                    );
-                    std::process::exit(ERROR_STATUS_FUSE);
-                }
-            }
+            files.push((name.to_owned(), entry.path()));
         }
+        Ok(files)
     }
 
-    pub fn pack_boxed(
-        &mut self,
-        path: PathBuf,
-        config: &Config,
-    ) -> std::io::Result<Option<Box<dyn Nodelike>>> {
-        match &config.output_format {
-            Format::Json => Ok(self
-                .pack::<JsonValue>(path, config)?
-                .map(|v| Box::new(v) as Box<dyn Nodelike>)),
-            Format::Toml => Ok(self
-                .pack::<TomlValue>(path, config)?
-                .map(|v| Box::new(v) as Box<dyn Nodelike>)),
-            Format::Yaml => Ok(self
-                .pack::<YamlValue>(path, config)?
-                .map(|v| Box::new(v) as Box<dyn Nodelike>)),
+    /// The name to use for a file in a named directory.
+    fn original_name(&self, name: String, path: &Path) -> String {
+        let config = self.pack.config;
+        match xattr::get(path, "user.original_name") {
+            Ok(Some(original_name)) if config.allow_xattr => {
+                let old_name = str::from_utf8(&original_name).unwrap();
+                if !config.valid_name(old_name) {
+                    // original name must have been munged, so restore original
+                    old_name.to_string()
+                } else {
+                    // original name wasn't munged, keep the current name
+                    // in case it was renamed
+                    name
+                }
+            }
+            // use current name because either --no-xattr is set,
+            // xattr is None, or getting xattr on file (like ._ files) errors
+            Ok(_) | Err(_) => name,
         }
     }
 }
 
-fn main() -> std::io::Result<()> {
+impl<V: Nodelike> Tree<V> for PackTree<'_> {
+    fn layer(&self) -> io::Result<Layer<'_, V, Self>> {
+        let config = self.pack.config;
+
+        Ok(match self.kind {
+            Kind::Named => {
+                let mut files = self.files()?;
+                files.sort_unstable();
+
+                // restoring the original names can change the order
+                let mut entries = BTreeMap::new();
+                for (name, path) in files {
+                    let name = self.original_name(name, &path);
+                    if let Some(tree) = self.pack.tree(path, self.depth + 1)? {
+                        entries.insert(name, tree);
+                    }
+                }
+                Layer::Map(entries.into_iter().collect())
+            }
+            Kind::List => {
+                let mut files = self.files()?;
+                // directories forced into being lists may have names that don't
+                // start with integers; those go last
+                files.sort_by_cached_key(|(name, _)| (ListIndex::of(name), name.clone()));
+
+                let mut entries = Vec::with_capacity(files.len());
+                for (_, path) in files {
+                    if let Some(tree) = self.pack.tree(path, self.depth + 1)? {
+                        entries.push(tree);
+                    }
+                }
+                Layer::List(entries)
+            }
+            Kind::File(typ) => {
+                let contents = fs::read(&self.path).map_err(|e| {
+                    let path = self.path.display();
+                    let msg = format!("Unable to read {path}: {e}");
+                    io::Error::new(e.kind(), msg)
+                })?;
+                Layer::Leaf(match String::from_utf8(contents) {
+                    Ok(mut contents) if typ != Typ::Bytes => {
+                        if config.add_newlines && contents.ends_with('\n') {
+                            contents.truncate(contents.len() - 1);
+                        }
+                        V::from_string(typ, contents, config)
+                    }
+                    Ok(contents) => V::from_bytes(contents, config),
+                    Err(e) => V::from_bytes(e.into_bytes(), config),
+                })
+            }
+        })
+    }
+}
+
+/// Packs a directory into the configured output.
+fn run_pack(folder: PathBuf, config: &Config) -> io::Result<()> {
+    let Some(mut writer) = config.output_writer()? else {
+        return Ok(());
+    };
+
+    let pack = Pack::new(config, writer.temp_name().map(OsStr::to_owned));
+    let Some(tree) = pack.tree(folder, 0)? else {
+        return Ok(());
+    };
+
+    match config.output_format {
+        Format::Json => JsonValue::write_tree(&tree, &mut writer, config),
+        Format::Toml => TomlValue::write_tree(&tree, &mut writer, config),
+        Format::Yaml => YamlValue::write_tree(&tree, &mut writer, config),
+    }
+    .and_then(|()| writer.commit())
+    .map_err(|e| {
+        let Config { output_format, .. } = config;
+        let msg = format!("Unable to write {output_format} output: {e}");
+        io::Error::new(e.kind(), msg)
+    })
+}
+
+fn main() {
     let config = config_from_pack_args();
 
     let mount = match &config.mount {
@@ -565,27 +583,8 @@ fn main() -> std::io::Result<()> {
 
     let folder = PathBuf::from(mount);
 
-    if config.output == Output::Quiet {
-        return Ok(());
+    if let Err(e) = time_ns!("writing", run_pack(folder, &config), config.timing) {
+        error!("{e}");
+        std::process::exit(ERROR_STATUS_FUSE);
     }
-
-    fn output(v: &dyn Nodelike, config: &Config) -> std::io::Result<()> {
-        if let Some(mut writer) = config.output_writer()? {
-            v.to_writer(&mut writer, config.pretty)?;
-            writer.commit()?;
-        }
-        Ok(())
-    }
-
-    let mut packer: Pack = Pack::new();
-
-    if let Some(v) = time_ns!("saving", packer.pack_boxed(folder, &config)?, config.timing) {
-        time_ns!("writing", output(&*v, &config), config.timing).unwrap_or_else(|e| {
-            let Config { output_format, .. } = &config;
-            error!("Unable to write {output_format} output: {e}");
-            std::process::exit(ERROR_STATUS_FUSE);
-        });
-    }
-
-    Ok(())
 }

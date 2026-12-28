@@ -1,6 +1,6 @@
 //! Writing output files without losing what was there before.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, BufWriter, Stdout, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
@@ -75,6 +75,14 @@ impl OutputWriter {
     fn new(sink: Sink) -> Self {
         Self {
             writer: BufWriter::new(sink),
+        }
+    }
+
+    /// The name of the temporary file, if we're using one.
+    pub fn temp_name(&self) -> Option<&OsStr> {
+        match self.writer.get_ref() {
+            Sink::Swap(swap) => swap.temp_path.file_name(),
+            Sink::Stdout(_) | Sink::Stream(_) | Sink::Overwrite(..) => None,
         }
     }
 

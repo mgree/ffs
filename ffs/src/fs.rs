@@ -20,7 +20,7 @@ use tracing::{debug, error, info, instrument, warn};
 use nodelike::config::{Config, Munge, Output};
 use nodelike::list_index::ListIndex;
 use nodelike::time_ns;
-use nodelike::{Format, Node, Nodelike, Typ, json, toml, yaml};
+use nodelike::{Format, Layer, Node, Nodelike, Tree, Typ, json, toml, yaml};
 
 /// A filesystem `FS` is just a vector of nullable inodes, where the index is
 /// the inode number.
@@ -429,126 +429,6 @@ impl<V: Nodelike> FSState<V> {
         }
     }
 
-    /// save as a value with the same `Nodelike` type as the input
-    ///
-    /// this is a real cost savings if we ever hit a lazy node (clone vs. recursive resolution and rebuild)
-    fn as_value(&self, inum: INodeNo) -> V
-    where
-        V: Clone,
-    {
-        match &self.inodes[inum.0 as usize].as_ref().unwrap().entry {
-            Entry::Lazy(v) => v.clone(),
-            Entry::File(typ, contents) => match String::from_utf8(contents.clone()) {
-                Ok(mut contents) if typ != &Typ::Bytes => {
-                    if self.config.add_newlines && contents.ends_with('\n') {
-                        contents.truncate(contents.len() - 1);
-                    }
-
-                    V::from_string(*typ, contents, &self.config)
-                }
-                // TODO 2021-06-24 trim?
-                Ok(_) | Err(_) => V::from_bytes(contents, &self.config),
-            },
-            Entry::Directory(DirType::List, files) => {
-                let mut entries = Vec::with_capacity(files.len());
-                let mut files = files.iter().collect::<Vec<_>>();
-                // ordered by the numbers at the start of their names; see `ListIndex`
-                files.sort_by_cached_key(|(name, _)| (ListIndex::of(name), name.to_string()));
-                for (name, DirEntry { inum, .. }) in files.iter() {
-                    if self.config.ignored_file(name) {
-                        warn!("skipping ignored file '{name}'");
-                        continue;
-                    }
-                    entries.push(self.as_value(*inum));
-                }
-                V::from_list_dir(entries, &self.config)
-            }
-            Entry::Directory(DirType::Named, files) => {
-                let mut entries = BTreeMap::new();
-                for (
-                    name,
-                    DirEntry {
-                        inum,
-                        original_name,
-                        ..
-                    },
-                ) in files.iter()
-                {
-                    if self.config.ignored_file(name) {
-                        warn!("skipping ignored file '{name}'");
-                        continue;
-                    }
-                    let v = self.as_value(*inum);
-                    let name = original_name.as_ref().unwrap_or(name).into();
-                    entries.insert(name, v);
-                }
-                V::from_named_dir(entries, &self.config)
-            }
-        }
-    }
-
-    #[instrument(level = "trace", skip(self))]
-    fn as_other_value<U>(&mut self, inum: INodeNo) -> U
-    where
-        U: Nodelike,
-    {
-        match &self.inodes[inum.0 as usize].as_ref().unwrap().entry {
-            Entry::Lazy(_) => {
-                self.resolve_nodes_transitively(inum).unwrap();
-                self.as_other_value(inum)
-            }
-            Entry::File(typ, contents) => {
-                // TODO 2021-07-01 use _t to try to force the type
-                match String::from_utf8(contents.clone()) {
-                    Ok(mut contents) if typ != &Typ::Bytes => {
-                        if self.config.add_newlines && contents.ends_with('\n') {
-                            contents.truncate(contents.len() - 1);
-                        }
-                        // TODO 2021-06-24 trim?
-                        U::from_string(*typ, contents, &self.config)
-                    }
-                    Ok(_) | Err(_) => U::from_bytes(contents, &self.config),
-                }
-            }
-            Entry::Directory(DirType::List, files) => {
-                let mut entries = Vec::with_capacity(files.len());
-                let mut files = files
-                    .iter()
-                    .map(|(name, entry)| (name.clone(), entry.inum))
-                    .collect::<Vec<_>>();
-                // ordered by the numbers at the start of their names; see `ListIndex`
-                files.sort_by_cached_key(|(name, _)| (ListIndex::of(name), name.to_string()));
-                for (name, inum) in files {
-                    if self.config.ignored_file(&name) {
-                        warn!("skipping ignored file '{name}'");
-                        continue;
-                    }
-                    let v = self.as_other_value(inum);
-                    entries.push(v);
-                }
-                U::from_list_dir(entries, &self.config)
-            }
-            Entry::Directory(DirType::Named, files) => {
-                let mut entries = BTreeMap::new();
-
-                let files = files
-                    .iter()
-                    .map(|(name, entry)| (name.clone(), entry.inum, entry.original_name.clone()))
-                    .collect::<Vec<_>>();
-                for (name, inum, original_name) in files.iter() {
-                    if self.config.ignored_file(name) {
-                        warn!("skipping ignored file '{name}'");
-                        continue;
-                    }
-                    let v = self.as_other_value(*inum);
-                    let name = original_name.as_ref().unwrap_or(name).into();
-                    entries.insert(name, v);
-                }
-                U::from_named_dir(entries, &self.config)
-            }
-        }
-    }
-
     fn check_access(&self, req: &Request) -> bool {
         req.uid() == Some(0) || req.uid() == Some(self.config.uid)
     }
@@ -564,10 +444,7 @@ impl<V: Nodelike> FSState<V> {
     ///   - if `self.config.output == Output::Stdout` and `last_sync == false`,
     ///     nothing will happen (to prevent redundant writes to STDOUT)
     #[instrument(level = "debug", skip(self), fields(synced = self.synced, dirty = self.dirty))]
-    pub fn sync(&mut self, last_sync: bool) -> io::Result<()>
-    where
-        V: Clone,
-    {
+    pub fn sync(&mut self, last_sync: bool) -> io::Result<()> {
         info!("called");
 
         if self.synced && !self.dirty {
@@ -596,61 +473,156 @@ impl<V: Nodelike> FSState<V> {
 
     /// Actually output results, using `self.config.output`.
     ///
-    /// When `self.config.input == self.config.output`, then resolved lazy nodes
-    /// can be directly returned. If the input and output formats are different,
-    /// we eager resolve everything and then save.
-    fn save(&mut self) -> io::Result<()>
-    where
-        V: Clone,
-    {
-        fn output<U: Nodelike>(v: U, config: &Config) -> io::Result<()> {
-            if let Some(mut writer) = config.output_writer()? {
-                v.to_writer(&mut writer, config.pretty)?;
-                writer.commit()?;
-            }
-            Ok(())
-        }
+    /// We don't resolve lazy nodes: they're written as they are when the input
+    /// and output formats are the same, and converted as we go otherwise.
+    fn save(&self) -> io::Result<()> {
+        let config = &self.config;
+        let Some(mut writer) = config.output_writer()? else {
+            return Ok(());
+        };
 
-        match self.config.output {
-            Output::Quiet => return Ok(()),
-            Output::Stdout | Output::File(_) => (),
-        }
-
-        if self.config.input_format == self.config.output_format {
-            let v = time_ns!(
-                "saving",
-                self.as_value(fuser::INodeNo::ROOT),
-                self.config.timing
-            );
-            time_ns!("writing", output(v, &self.config), self.config.timing)
-        } else {
-            match self.config.output_format {
-                Format::Json => {
-                    let v: json::Value = time_ns!(
-                        "saving",
-                        self.as_other_value(fuser::INodeNo::ROOT),
-                        self.config.timing
-                    );
-                    time_ns!("writing", output(v, &self.config), self.config.timing)
-                }
-                Format::Toml => {
-                    let v: toml::Value = time_ns!(
-                        "saving",
-                        self.as_other_value(fuser::INodeNo::ROOT),
-                        self.config.timing
-                    );
-                    time_ns!("writing", output(v, &self.config), self.config.timing)
-                }
-                Format::Yaml => {
-                    let v: yaml::Value = time_ns!(
-                        "saving",
-                        self.as_other_value(fuser::INodeNo::ROOT),
-                        self.config.timing
-                    );
-                    time_ns!("writing", output(v, &self.config), self.config.timing)
+        time_ns!(
+            "writing",
+            if config.input_format == config.output_format {
+                V::write_tree(&self.tree(Some(|v| v)), &mut writer, config)
+            } else {
+                match config.output_format {
+                    Format::Json => json::Value::write_tree(&self.tree(None), &mut writer, config),
+                    Format::Toml => toml::Value::write_tree(&self.tree(None), &mut writer, config),
+                    Format::Yaml => yaml::Value::write_tree(&self.tree(None), &mut writer, config),
                 }
             }
+            .and_then(|()| writer.commit()),
+            config.timing
+        )
+    }
+
+    fn tree<U>(&self, same_format: Option<fn(&V) -> &U>) -> SaveTree<'_, V, U> {
+        SaveTree {
+            state: self,
+            node: SaveNode::Inode(INodeNo::ROOT),
+            same_format,
         }
+    }
+}
+
+/// Part of the filesystem, to be written out as a value of type `U`.
+struct SaveTree<'a, V: Nodelike, U> {
+    state: &'a FSState<V>,
+    node: SaveNode<'a, V>,
+    /// How to write a lazy node as it is, if the formats are the same.
+    same_format: Option<fn(&V) -> &U>,
+}
+
+enum SaveNode<'a, V: Nodelike> {
+    Inode(INodeNo),
+    /// Something inside of a lazy node.
+    Value(V::Ref<'a>),
+}
+
+impl<'a, V: Nodelike, U: Nodelike> SaveTree<'a, V, U> {
+    fn child(&self, node: SaveNode<'a, V>) -> Self {
+        SaveTree { node, ..*self }
+    }
+
+    fn is_ignored(&self, name: &str) -> bool {
+        let ignored = self.state.config.ignored_file(name);
+        if ignored {
+            warn!("skipping ignored file '{name}'");
+        }
+        ignored
+    }
+
+    fn file(&self, typ: Typ, contents: &[u8]) -> U {
+        let config = &self.state.config;
+        match str::from_utf8(contents) {
+            Ok(contents) if typ != Typ::Bytes => {
+                let contents = match contents.strip_suffix('\n') {
+                    Some(stripped) if config.add_newlines => stripped,
+                    _ => contents,
+                };
+                U::from_string(typ, contents.into(), config)
+            }
+            // TODO 2021-06-24 trim?
+            Ok(_) | Err(_) => U::from_bytes(contents, config),
+        }
+    }
+
+    /// Converts a value to the output format. This should have the same result
+    /// as resolving it and then saving that.
+    fn convert(&self, value: V::Ref<'a>) -> Layer<'a, U, Self> {
+        let config = &self.state.config;
+        match V::node_ref(value, config) {
+            Node::String(typ, contents) => Layer::Leaf(self.file(typ, contents.as_bytes())),
+            Node::Bytes(contents) => Layer::Leaf(self.file(Typ::Bytes, &contents)),
+            Node::List(vs) => Layer::List(
+                vs.into_iter()
+                    .map(|v| self.child(SaveNode::Value(v)))
+                    .collect(),
+            ),
+            Node::Map(fvs) => {
+                let mut files = BTreeMap::new();
+                for (name, v) in fvs {
+                    if config.valid_name(&name) {
+                        if self.is_ignored(&name) {
+                            continue;
+                        }
+                    } else {
+                        match config.munge {
+                            Munge::Rename => (),
+                            Munge::Filter => {
+                                warn!("skipping '{name}'");
+                                continue;
+                            }
+                        }
+                    }
+                    files.insert(name, self.child(SaveNode::Value(v)));
+                }
+                Layer::Map(files.into_iter().collect())
+            }
+        }
+    }
+}
+
+impl<V: Nodelike, U: Nodelike> Tree<U> for SaveTree<'_, V, U> {
+    fn layer(&self) -> io::Result<Layer<'_, U, Self>> {
+        let inum = match self.node {
+            SaveNode::Inode(inum) => inum,
+            SaveNode::Value(v) => return Ok(self.convert(v)),
+        };
+
+        let inode = self.state.inodes[inum.0 as usize].as_ref().unwrap();
+        Ok(match &inode.entry {
+            Entry::Lazy(v) => match self.same_format {
+                Some(same_format) => Layer::Value(same_format(v)),
+                None => self.convert(v.as_ref()),
+            },
+            Entry::File(typ, contents) => Layer::Leaf(self.file(*typ, contents)),
+            Entry::Directory(DirType::List, files) => {
+                let mut files = files.iter().collect::<Vec<_>>();
+                // ordered by the numbers at the start of their names; see `ListIndex`
+                files.sort_by_cached_key(|(name, _)| (ListIndex::of(name), name.to_string()));
+                Layer::List(
+                    files
+                        .into_iter()
+                        .filter(|(name, _)| !self.is_ignored(name))
+                        .map(|(_, entry)| self.child(SaveNode::Inode(entry.inum)))
+                        .collect(),
+                )
+            }
+            Entry::Directory(DirType::Named, files) => {
+                // restoring the original names can change the order
+                let files = files
+                    .iter()
+                    .filter(|(name, _)| !self.is_ignored(name))
+                    .map(|(name, entry)| {
+                        let name = entry.original_name.as_ref().unwrap_or(name);
+                        (name.clone(), self.child(SaveNode::Inode(entry.inum)))
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                Layer::Map(files.into_iter().collect())
+            }
+        })
     }
 }
 
