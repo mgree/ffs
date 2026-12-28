@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use fuser::{Errno, INodeNo};
+use fuser::{Errno, INodeNo, Notifier};
 #[cfg(target_os = "linux")]
 use fuser::{
     FileAttr, FileType, Filesystem, InitFlags, KernelConfig, Mode, ReplyAttr, ReplyBmap,
@@ -17,8 +18,9 @@ use fuser::{
 
 use tracing::{debug, error, info, instrument, warn};
 
-use nodelike::config::{Config, Munge, Output};
+use nodelike::config::{Config, Input, Munge, Output};
 use nodelike::list_index::ListIndex;
+use nodelike::output::follow_symlinks;
 use nodelike::time_ns;
 use nodelike::{Format, Layer, Node, Nodelike, Tree, Typ, json, toml, yaml};
 
@@ -36,10 +38,10 @@ pub struct FSState<V: Nodelike> {
     /// Vector of nullable inodes; the index is the inode number.
     inodes: Vec<Option<INode<V>>>,
     /// Configuration, which determines various file attributes.
-    config: Config,
-    /// Dirty bit: set to `true` when there are outstanding writes
+    config: Arc<Config>,
+    /// Dirty bit: set to `true` when there are changes we haven't written
     dirty: bool,
-    /// Synced bit: set to `true` if syncing has _ever_ happened
+    /// Synced bit: set to `true` if syncing has happened since we last read the input
     synced: bool,
 }
 
@@ -121,30 +123,11 @@ impl<V: Nodelike> FS<V> {
     pub fn new(config: Config) -> io::Result<Self> {
         info!("loading");
 
-        let Some(v) = read_input(&config)? else {
-            // create an empty directory
-            let state = Arc::new(Mutex::new(FSState::empty(config)));
-            return Ok(Self { state });
-        };
+        let root = read_input(&config)?;
 
         // don't bother with any locks until we've kicked things off
-        let mut state = FSState::rooted(v, config);
-        time_ns!(
-            "loading",
-            {
-                if state.config.eager {
-                    state
-                        .resolve_nodes_transitively(fuser::INodeNo::ROOT)
-                        .expect("resolve_nodes_transitively");
-                } else {
-                    // kick start the root directory
-                    state
-                        .resolve_node(fuser::INodeNo::ROOT)
-                        .expect("resolve_node");
-                }
-            },
-            state.config.timing
-        );
+        let mut state = FSState::new(config);
+        state.set_root(root);
 
         let state = Arc::new(Mutex::new(state));
         Ok(Self { state })
@@ -177,45 +160,126 @@ fn read_input<V: Nodelike>(config: &Config) -> io::Result<Option<V>> {
     Ok(Some(v))
 }
 
-impl<V: Nodelike> FSState<V> {
-    fn from_root(root: INode<V>, config: Config) -> Self {
-        let mut inodes: Vec<Option<INode<V>>> = Vec::with_capacity(1024);
-
-        inodes.push(None);
-        inodes.push(Some(root));
-
-        let dirty = false;
-        let synced = false;
-        Self {
-            inodes,
-            config,
-            dirty,
-            synced,
+/// Replaces everything in a mounted filesystem by reading the input again.
+///
+/// On an error (including when there are unsaved changes), nothing changes.
+pub fn reload<V: Nodelike>(state: &Mutex<FSState<V>>, notifier: &Notifier) -> io::Result<()> {
+    let config = state.lock().unwrap().config.clone();
+    match &config.input {
+        // opening (say) a named pipe could block forever
+        Input::File(path) if std::fs::metadata(path).is_ok_and(|meta| !meta.is_file()) => {
+            let path = path.display();
+            return Err(io::Error::other(format!("{path} isn't a regular file")));
+        }
+        Input::File(_) => (),
+        Input::Stdin | Input::Empty => {
+            return Err(io::Error::other("there is no input file"));
         }
     }
 
-    pub fn rooted(v: V, config: Config) -> Self {
-        Self::from_root(
-            INode::new(
-                fuser::INodeNo::ROOT,
-                fuser::INodeNo::ROOT,
-                Entry::Lazy(v),
-                &config,
-            ),
-            config,
-        )
+    // this can be slow, so don't hold the lock
+    let root = read_input(&config)?;
+
+    let old_names = {
+        let mut state = state.lock().unwrap();
+        if state.dirty {
+            return Err(io::Error::other(
+                "there are unsaved changes (SIGUSR2 writes them)",
+            ));
+        }
+        state.set_root(root)
+    };
+
+    // The kernel caches what we've told it for `TTL`. We can't hold the lock
+    // here: the kernel may be waiting for us to answer another request before
+    // it can handle these.
+    for name in old_names {
+        if let Err(e) = notifier.inval_entry(INodeNo::ROOT, OsStr::new(&name)) {
+            debug!("couldn't invalidate '{name}': {e}");
+        }
+    }
+    notifier.inval_inode(INodeNo::ROOT, 0, 0)
+}
+
+/// Writes the output while the filesystem is still mounted.
+///
+/// We hold the lock while writing, so this can't write to the filesystem itself
+/// or wait for something to read the output. `device` is the filesystem's own
+/// device number.
+pub fn save<V: Nodelike>(state: &Mutex<FSState<V>>, device: Option<u64>) -> io::Result<()> {
+    let config = state.lock().unwrap().config.clone();
+    if let Output::File(output) = &config.output {
+        let path = output.display();
+        let file = follow_symlinks(output);
+        let dir = file.parent().unwrap_or(&file);
+        let meta = std::fs::metadata(dir).map_err(|e| {
+            let msg = format!("Unable to open {path} for output: {e}");
+            io::Error::new(e.kind(), msg)
+        })?;
+        if Some(meta.dev()) == device {
+            return Err(io::Error::other(format!(
+                "{path} is under the mountpoint; unmount to save"
+            )));
+        }
     }
 
-    pub fn empty(config: Config) -> Self {
-        Self::from_root(
-            INode::new(
-                fuser::INodeNo::ROOT,
-                fuser::INodeNo::ROOT,
-                Entry::Directory(DirType::Named, BTreeMap::new()),
-                &config,
-            ),
-            config,
-        )
+    state.lock().unwrap().write(false)
+}
+
+impl<V: Nodelike> FSState<V> {
+    /// Starts without a root; use `set_root` to add one.
+    fn new(config: Config) -> Self {
+        let mut inodes = Vec::with_capacity(1024);
+        inodes.push(None); // always invalid
+        inodes.push(None); // the root
+
+        Self {
+            inodes,
+            config: Arc::new(config),
+            dirty: false,
+            synced: false,
+        }
+    }
+
+    /// Replaces the whole filesystem, returning the names that were in the old
+    /// root directory (if there was one). `None` means an empty named directory.
+    ///
+    /// The old inodes are gone, so using a file that was opened before is an
+    /// error (unless the kernel has cached its contents). We don't reuse their
+    /// numbers, which the kernel may still have.
+    fn set_root(&mut self, root: Option<V>) -> Vec<String> {
+        let entry = match root {
+            Some(v) => Entry::Lazy(v),
+            None => Entry::Directory(DirType::Named, BTreeMap::new()),
+        };
+        let root = INode::new(INodeNo::ROOT, INodeNo::ROOT, entry, &self.config);
+
+        let old_root = self.inodes[INodeNo::ROOT.0 as usize].replace(root);
+        for inode in self.inodes.iter_mut().skip(INodeNo::ROOT.0 as usize + 1) {
+            *inode = None;
+        }
+
+        time_ns!(
+            "loading",
+            {
+                if self.config.eager {
+                    self.resolve_nodes_transitively(INodeNo::ROOT)
+                        .expect("resolve_nodes_transitively");
+                } else {
+                    // kick start the root directory
+                    self.resolve_node(INodeNo::ROOT).expect("resolve_node");
+                }
+            },
+            self.config.timing
+        );
+
+        self.dirty = false;
+        self.synced = false;
+
+        match old_root.map(|inode| inode.entry) {
+            Some(Entry::Directory(_, files)) => files.into_keys().collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn fresh_inode(
@@ -226,8 +290,6 @@ impl<V: Nodelike> FSState<V> {
         gid: u32,
         mode: u32,
     ) -> INodeNo {
-        self.dirty = true;
-
         let inum = INodeNo(self.inodes.len() as u64);
         let mode = (mode & 0o777) as u16;
 
@@ -460,7 +522,13 @@ impl<V: Nodelike> FSState<V> {
             _ => (),
         };
 
-        self.save()?;
+        self.write(true)
+    }
+
+    /// Writes the output, whether or not anything has changed. See
+    /// `Config::output_writer` for `wait`.
+    fn write(&mut self, wait: bool) -> io::Result<()> {
+        self.save(wait)?;
         self.dirty = false;
         self.synced = true;
         Ok(())
@@ -475,9 +543,9 @@ impl<V: Nodelike> FSState<V> {
     ///
     /// We don't resolve lazy nodes: they're written as they are when the input
     /// and output formats are the same, and converted as we go otherwise.
-    fn save(&self) -> io::Result<()> {
+    fn save(&self, wait: bool) -> io::Result<()> {
         let config = &self.config;
-        let Some(mut writer) = config.output_writer()? else {
+        let Some(mut writer) = config.output_writer(wait)? else {
             return Ok(());
         };
 
@@ -1211,6 +1279,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
                 }
                 Ok(s) => {
                     if file.entry.try_set_typ(s) {
+                        state.dirty = true;
                         reply.ok()
                     } else {
                         reply.error(Errno::EINVAL)
@@ -1444,7 +1513,8 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             },
         };
 
-        // allocate the inode (sets dirty bit)
+        // allocate the inode
+        state.dirty = true;
         let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode.bits().into());
 
         // update the parent
@@ -1468,7 +1538,6 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         reply.entry(&TTL, &state.get(inum).unwrap().attr(), fuser::Generation(0));
-        assert!(state.dirty);
     }
 
     #[instrument(level = "debug", skip(self, req, reply))]
@@ -1526,7 +1595,8 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         let entry = Entry::Directory(DirType::Named, BTreeMap::new());
         let kind = FileType::Directory;
 
-        // allocate the inode (sets dirty bit)
+        // allocate the inode
+        state.dirty = true;
         let inum = state.fresh_inode(parent, entry, owner.uid, owner.gid, mode.bits().into());
 
         // update the parent
@@ -1550,7 +1620,6 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         reply.entry(&TTL, &state.get(inum).unwrap().attr(), fuser::Generation(0));
-        assert!(state.dirty);
     }
 
     #[instrument(level = "debug", skip(self, req, reply))]

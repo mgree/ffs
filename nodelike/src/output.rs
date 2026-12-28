@@ -6,6 +6,8 @@ use std::io::{self, BufWriter, Stdout, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::io::Errno;
 use tracing::{debug, warn};
 use xattr::FileExt;
 
@@ -45,9 +47,10 @@ impl OutputWriter {
     }
 
     /// Writes to a file, creating it if need be. If there's already a file
-    /// there, `swap` says whether to replace it or overwrite it.
-    pub fn file(path: &Path, swap: bool) -> io::Result<Self> {
-        let sink = match OpenOptions::new().write(true).open(path) {
+    /// there, `swap` says whether to replace it or overwrite it. If it's a named
+    /// pipe that nothing is reading, `wait` says whether to wait for a reader.
+    pub fn file(path: &Path, swap: bool, wait: bool) -> io::Result<Self> {
+        let sink = match open_existing(path, wait) {
             Ok(file) if !file.metadata()?.is_file() => Sink::Stream(file),
             Ok(file) if !swap => Sink::Overwrite(file, Vec::new()),
             Ok(file) => match Swap::replace(&file, path) {
@@ -113,6 +116,26 @@ pub fn follow_symlinks(path: &Path) -> PathBuf {
         path = path.with_file_name(target);
     }
     path
+}
+
+fn open_existing(path: &Path, wait: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    if wait {
+        return options.open(path);
+    }
+
+    let nonblock = OFlags::NONBLOCK;
+    let file = options
+        .custom_flags(nonblock.bits() as i32)
+        .open(path)
+        .map_err(|e| match Errno::from_io_error(&e) {
+            Some(Errno::NXIO) => io::Error::new(e.kind(), "nothing is reading from it"),
+            Some(_) | None => e,
+        })?;
+    // only opening shouldn't block; we can wait for a slow reader
+    fcntl_setfl(&file, fcntl_getfl(&file)? - nonblock)?;
+    Ok(file)
 }
 
 impl Write for OutputWriter {
@@ -256,7 +279,7 @@ mod tests {
     const OLD: &str = "old contents, longer than the new";
 
     fn write(path: &Path, swap: bool, contents: &str) -> OutputWriter {
-        let mut out = OutputWriter::file(path, swap).unwrap();
+        let mut out = OutputWriter::file(path, swap, true).unwrap();
         out.write_all(contents.as_bytes()).unwrap();
         out.flush().unwrap();
         out

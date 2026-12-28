@@ -1,24 +1,43 @@
-//! Waiting for the signals that ask us to stop, so we can save before we do.
+//! Waiting for the signals that ask us to do something: re-read the input,
+//! write the output, or stop (so we can save before we do).
 
 use std::mem::MaybeUninit;
 use std::ptr;
 
-/// The signals that ask us to stop: Ctrl-C, `kill`, and a closed terminal
-const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+/// What a signal asks us to do
+#[derive(Clone, Copy, Debug)]
+pub enum Request {
+    /// Re-read the input
+    Reload,
+    /// Write the output
+    Write,
+    /// Save and exit
+    Stop,
+}
+
+/// The signals we handle. We're asked to stop by Ctrl-C, `kill`, and a closed terminal.
+const SIGNALS: [(libc::c_int, Request); 5] = [
+    (libc::SIGUSR1, Request::Reload),
+    (libc::SIGUSR2, Request::Write),
+    (libc::SIGINT, Request::Stop),
+    (libc::SIGTERM, Request::Stop),
+    (libc::SIGHUP, Request::Stop),
+];
 
 /// Blocked signals, which are held for `wait` rather than killing us
-pub struct StopSignals(libc::sigset_t);
+pub struct Signals(libc::sigset_t);
 
-impl StopSignals {
-    /// Blocks the signals that ask us to stop, in this thread and any it spawns
-    /// from now on. Call it before spawning threads: a signal kills us if any
+impl Signals {
+    /// Blocks the signals we handle, in this thread and any it spawns from now
+    /// on. Call it before spawning threads: a signal kills us if any
     /// thread hasn't blocked it.
     ///
     /// Leaves out signals that we were started ignoring (e.g., SIGHUP under
     /// `nohup`). Returns `None` if that's all of them.
     pub fn block() -> Option<Self> {
-        let signals: Vec<_> = STOP_SIGNALS
+        let signals: Vec<_> = SIGNALS
             .into_iter()
+            .map(|(signal, _)| signal)
             .filter(|signal| !is_ignored(*signal))
             .collect();
         if signals.is_empty() {
@@ -34,15 +53,20 @@ impl StopSignals {
                 libc::sigaddset(&mut set, signal);
             }
             libc::pthread_sigmask(libc::SIG_BLOCK, &set, ptr::null_mut());
-            Some(StopSignals(set))
+            Some(Signals(set))
         }
     }
 
-    /// Waits for the next signal
-    pub fn wait(&self) {
-        let mut signal = 0;
-        // SAFETY: both pointers are to initialized values that outlive the call
-        while unsafe { libc::sigwait(&self.0, &mut signal) } != 0 {}
+    /// Waits for the next signal, returning what it asks for
+    pub fn wait(&self) -> Request {
+        loop {
+            let mut signal = 0;
+            // SAFETY: both pointers are to initialized values that outlive the call
+            unsafe { libc::sigwait(&self.0, &mut signal) };
+            if let Some((_, request)) = SIGNALS.iter().find(|(s, _)| *s == signal) {
+                return *request;
+            }
+        }
     }
 }
 

@@ -24,6 +24,8 @@
   as they go, instead of building a copy of all of the data first, and
   `ffs` converts between formats without loading everything.
 * YAML output ends with a newline.
+* Send `ffs` a `SIGUSR1` to reload its input file and a `SIGUSR2` to save
+  without unmounting.
   
 ## 0.2.0 - 2026-12-10
 

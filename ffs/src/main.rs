@@ -1,4 +1,6 @@
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use clap::parser::ValueSource;
@@ -10,12 +12,12 @@ use nodelike::config::{
 };
 use nodelike::{Format, Nodelike, ParseFormatError, json, toml, yaml};
 
-use fuser::{MountOption, Session, SessionUnmounter};
+use fuser::{MountOption, Notifier, Session, SessionUnmounter};
 
 mod fs;
-use fs::FS;
+use fs::{FS, FSState};
 mod signals;
-use signals::StopSignals;
+use signals::{Request, Signals};
 
 fn ffs_cli() -> Command {
     nodelike::config::cli_base("ffs")
@@ -552,32 +554,27 @@ fn main() {
         let state = fs.state.clone();
 
         // there's nothing to save until we mount, so signals can just kill us before now
-        let signals = StopSignals::block();
-        let result = Session::new(fs, mount, fuser_config).and_then(|mut session| {
+        let signals = Signals::block();
+        let result = mount.canonicalize().and_then(|mount| {
+            let mut session = Session::new(fs, &mount, fuser_config)?;
             if let Some(signals) = signals {
                 let state = state.clone();
+                let notifier = session.notifier();
                 let unmounter = session.unmount_callable();
-                let mount = mount.to_path_buf();
                 std::thread::spawn(move || {
-                    unmount_on_signal(signals, unmounter, &mount);
-
-                    // asked twice: don't wait any longer
-                    warn!("Saving and exiting without waiting for the filesystem to be unused.");
-                    if let Err(e) = state.lock().unwrap().sync(true) {
-                        error!("Unable to save: {e}");
-                    }
-                    if cleanup_mount {
-                        remove_mount(&mount);
-                    }
-                    std::process::exit(ERROR_STATUS_FUSE);
+                    handle_signals(signals, &state, &notifier, unmounter, &mount, cleanup_mount)
                 });
             }
             session.run()
         });
 
+        // Hold on to the state until we exit: a signal could still ask us to
+        // write, and exiting partway through would cut off the output.
+        let state = std::mem::ManuallyDrop::new(state.lock().unwrap());
+
         match result {
             // we've already said why
-            Ok(()) if !state.lock().unwrap().is_saved() => ERROR_STATUS_FUSE,
+            Ok(()) if !state.is_saved() => ERROR_STATUS_FUSE,
             Ok(()) => {
                 info!("unmounted");
                 0
@@ -602,15 +599,62 @@ fn main() {
     std::process::exit(status);
 }
 
-/// Waits for a signal, and then unmounts, which ends the session and saves.
+/// Does what signals ask, until we exit.
 ///
-/// Returns on a second signal. The session only ends once nothing is using the
-/// filesystem, so that can take a while, e.g., when it's a shell's working
-/// directory.
-fn unmount_on_signal(signals: StopSignals, mut unmounter: SessionUnmounter, mount: &Path) {
-    signals.wait();
-    info!("signaled; unmounting");
+/// The first signal to stop unmounts, which ends the session and saves. The
+/// session only ends once nothing is using the filesystem, so that can take a
+/// while, e.g., when it's a shell's working directory. On a second signal, we
+/// don't wait any longer.
+///
+/// `mount` should be absolute: a relative path can lead to the directory
+/// underneath the mountpoint.
+fn handle_signals<V: Nodelike + Clone>(
+    signals: Signals,
+    state: &Mutex<FSState<V>>,
+    notifier: &Notifier,
+    mut unmounter: SessionUnmounter,
+    mount: &Path,
+    cleanup_mount: bool,
+) {
+    let device = std::fs::metadata(mount).map(|meta| meta.dev()).ok();
+    let mut stopping = false;
 
+    loop {
+        let request = signals.wait();
+        info!("signaled: {request:?}");
+
+        match request {
+            Request::Reload => {
+                if let Err(e) = fs::reload(state, notifier) {
+                    error!("Unable to reload: {e}");
+                }
+            }
+            Request::Write => {
+                if let Err(e) = fs::save(state, device) {
+                    error!("Unable to save: {e}");
+                }
+            }
+            Request::Stop if !stopping => {
+                stopping = true;
+                unmount(&mut unmounter, mount);
+            }
+            Request::Stop => {
+                warn!("Saving and exiting without waiting for the filesystem to be unused.");
+                // hold the lock until we exit, so nothing else can be partway through writing
+                let mut state = state.lock().unwrap();
+                if let Err(e) = state.sync(true) {
+                    error!("Unable to save: {e}");
+                }
+                if cleanup_mount {
+                    remove_mount(mount);
+                }
+                std::process::exit(ERROR_STATUS_FUSE);
+            }
+        }
+    }
+}
+
+fn unmount(unmounter: &mut SessionUnmounter, mount: &Path) {
     match unmounter.unmount() {
         Ok(()) => {
             // usually, we've exited before this is over
@@ -625,8 +669,6 @@ fn unmount_on_signal(signals: StopSignals, mut unmounter: SessionUnmounter, moun
             mount.display()
         ),
     }
-
-    signals.wait();
 }
 
 /// Removes a mountpoint that we created
