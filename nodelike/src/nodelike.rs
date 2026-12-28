@@ -163,14 +163,17 @@ pub enum Node<V, S = String> {
 /// build the whole value first; see `Nodelike::write_tree`.
 ///
 /// Each `T` is a handle on one node (say, an inode number or a path).
-pub trait Tree<V>: Sized {
+pub trait Tree<V: Nodelike>: Sized {
     fn layer(&self) -> io::Result<Layer<'_, V, Self>>;
+
+    /// Would `layer` give us a map? (This should be cheaper to work out.)
+    fn is_map(&self) -> bool;
 }
 
 /// The outermost layer of a `Tree`.
-pub enum Layer<'a, V, T> {
+pub enum Layer<'a, V: Nodelike, T> {
     /// An existing value, which could be anything.
-    Value(&'a V),
+    Value(V::Ref<'a>),
     /// A value made for the occasion, which shouldn't have children.
     Leaf(V),
     List(Vec<T>),
@@ -214,6 +217,11 @@ where
     ///
     /// Strings don't get a newline at the end, since saving would remove it.
     fn node_ref<'a>(value: Self::Ref<'a>, config: &Config) -> Node<Self::Ref<'a>, Cow<'a, str>>
+    where
+        Self: Sized;
+
+    /// Would `node_ref` give us a map?
+    fn is_map(value: Self::Ref<'_>) -> bool
     where
         Self: Sized;
 
@@ -364,6 +372,10 @@ pub mod json {
             }
         }
 
+        fn is_map(value: Self::Ref<'_>) -> bool {
+            value.is_object()
+        }
+
         fn from_string(typ: Typ, contents: String, _config: &Config) -> Self {
             match typ {
                 Typ::Auto => {
@@ -469,6 +481,7 @@ pub mod toml {
     use super::*;
     use base64::Engine;
     use serde_toml::Value as Toml;
+    use toml_writer::ToTomlKey;
 
     #[derive(Clone, Debug)]
     pub struct Value(serde_toml::Value);
@@ -497,17 +510,182 @@ pub mod toml {
         }
     }
 
-    fn build<T: Tree<Value>>(tree: &T) -> io::Result<Toml> {
-        Ok(match tree.layer()? {
-            Layer::Value(v) => v.0.clone(),
-            Layer::Leaf(v) => v.0,
-            Layer::List(ts) => Toml::Array(ts.iter().map(build).collect::<io::Result<_>>()?),
-            Layer::Map(fts) => Toml::Table(
-                fts.into_iter()
-                    .map(|(f, t)| Ok((f, build(&t)?)))
-                    .collect::<io::Result<_>>()?,
-            ),
-        })
+    /// Part of an existing value.
+    struct Existing<'a>(&'a Toml);
+
+    impl Tree<Value> for Existing<'_> {
+        fn layer(&self) -> io::Result<Layer<'_, Value, Self>> {
+            Ok(match self.0 {
+                Toml::Array(vs) => Layer::List(vs.iter().map(Existing).collect()),
+                Toml::Table(fvs) => {
+                    Layer::Map(fvs.iter().map(|(f, v)| (f.clone(), Existing(v))).collect())
+                }
+                leaf => Layer::Value(leaf),
+            })
+        }
+
+        fn is_map(&self) -> bool {
+            self.0.is_table()
+        }
+    }
+
+    /// Writes a tree just as the `toml` crate would write its value (which needs
+    /// to have all of it at once).
+    struct Emitter<'a> {
+        writer: &'a mut dyn io::Write,
+        pretty: bool,
+        /// Have we written anything?
+        started: bool,
+    }
+
+    impl Emitter<'_> {
+        /// Writes a table's simple values, and then its subtables.
+        ///
+        /// `path` is how to refer to the table in a header; it's empty for the
+        /// root.
+        fn table<T: Tree<Value>>(
+            &mut self,
+            layer: Layer<'_, Value, T>,
+            path: &str,
+            in_array: bool,
+        ) -> io::Result<()> {
+            let fts = match layer {
+                Layer::Map(fts) => fts,
+                Layer::Value(v @ Toml::Table(_)) => {
+                    return self.table(Existing(v).layer()?, path, in_array);
+                }
+                Layer::Value(Toml::Array(_)) | Layer::List(_) => {
+                    return Err(io::Error::other("unsupported array type"));
+                }
+                Layer::Value(&ref v) | Layer::Leaf(Value(ref v)) => {
+                    let typ = v.type_str();
+                    return Err(io::Error::other(format!("unsupported {typ} type")));
+                }
+            };
+
+            // we can skip the header if it would only be followed by others
+            let mut needs_header = !path.is_empty();
+            if in_array || fts.is_empty() {
+                self.header(&mut needs_header, path, in_array)?;
+            }
+
+            let mut subtables = Vec::new();
+            for (f, t) in &fts {
+                let key = f.to_toml_key();
+                if t.is_map() {
+                    subtables.push((key, t, None));
+                    continue;
+                }
+
+                let layer = t.layer()?;
+                if is_array_of_tables(&layer) {
+                    subtables.push((key, t, Some(layer)));
+                    continue;
+                }
+
+                self.header(&mut needs_header, path, in_array)?;
+                write!(self.writer, "{key} = ")?;
+                self.inline(layer)?;
+                writeln!(self.writer)?;
+                self.started = true;
+            }
+
+            for (key, t, array) in subtables {
+                let path = if path.is_empty() {
+                    key
+                } else {
+                    format!("{path}.{key}")
+                };
+                match array {
+                    Some(layer) => self.array_of_tables(layer, &path)?,
+                    None => self.table(t.layer()?, &path, false)?,
+                }
+            }
+            Ok(())
+        }
+
+        fn array_of_tables<T: Tree<Value>>(
+            &mut self,
+            layer: Layer<'_, Value, T>,
+            path: &str,
+        ) -> io::Result<()> {
+            match layer {
+                Layer::Value(v) => self.array_of_tables(Existing(v).layer()?, path),
+                Layer::List(ts) => ts
+                    .iter()
+                    .try_for_each(|t| self.table(t.layer()?, path, true)),
+                Layer::Leaf(_) | Layer::Map(_) => unreachable!("not an array"),
+            }
+        }
+
+        /// Writes a table's header, unless we already have.
+        fn header(&mut self, needed: &mut bool, path: &str, in_array: bool) -> io::Result<()> {
+            if !std::mem::take(needed) {
+                return Ok(());
+            }
+            if self.started {
+                writeln!(self.writer)?;
+            }
+            self.started = true;
+            if in_array {
+                writeln!(self.writer, "[[{path}]]")
+            } else {
+                writeln!(self.writer, "[{path}]")
+            }
+        }
+
+        /// Writes everything on the right of an `=`.
+        fn inline<T: Tree<Value>>(&mut self, layer: Layer<'_, Value, T>) -> io::Result<()> {
+            match layer {
+                Layer::Value(v @ (Toml::Array(_) | Toml::Table(_))) => {
+                    self.inline(Existing(v).layer()?)
+                }
+                Layer::Value(v) => write!(self.writer, "{v}"),
+                Layer::Leaf(Value(v)) => write!(self.writer, "{v}"),
+                Layer::List(ts) => {
+                    let multiline = self.pretty && ts.len() > 1;
+                    write!(self.writer, "[")?;
+                    for (i, t) in ts.iter().enumerate() {
+                        if multiline {
+                            write!(self.writer, "\n    ")?;
+                        } else if i > 0 {
+                            write!(self.writer, ", ")?;
+                        }
+                        self.inline(t.layer()?)?;
+                        if multiline {
+                            write!(self.writer, ",")?;
+                        }
+                    }
+                    if multiline {
+                        writeln!(self.writer)?;
+                    }
+                    write!(self.writer, "]")
+                }
+                Layer::Map(fts) if fts.is_empty() => write!(self.writer, "{{}}"),
+                Layer::Map(fts) => {
+                    write!(self.writer, "{{")?;
+                    for (i, (f, t)) in fts.iter().enumerate() {
+                        if i > 0 {
+                            write!(self.writer, ",")?;
+                        }
+                        let key = f.to_toml_key();
+                        write!(self.writer, " {key} = ")?;
+                        self.inline(t.layer()?)?;
+                    }
+                    write!(self.writer, " }}")
+                }
+            }
+        }
+    }
+
+    /// Arrays with only tables in them get a `[[header]]` for each one; other
+    /// arrays are written inline.
+    fn is_array_of_tables<T: Tree<Value>>(layer: &Layer<'_, Value, T>) -> bool {
+        match layer {
+            Layer::Value(Toml::Array(vs)) => !vs.is_empty() && vs.iter().all(Toml::is_table),
+            Layer::List(ts) => !ts.is_empty() && ts.iter().all(Tree::is_map),
+            Layer::Value(_) | Layer::Leaf(_) | Layer::Map(_) => false,
+        }
     }
 
     impl Nodelike for Value {
@@ -565,6 +743,10 @@ pub mod toml {
                     Node::List(_) | Node::Map(_) => unreachable!("leaf with children"),
                 },
             }
+        }
+
+        fn is_map(value: Self::Ref<'_>) -> bool {
+            value.is_table()
         }
 
         fn from_string(typ: Typ, contents: String, _config: &Config) -> Self {
@@ -669,14 +851,117 @@ pub mod toml {
             writer.write_all(text.as_bytes())
         }
 
-        /// The `toml` crate needs the whole value (and makes a string of the whole
-        /// output), so we build it after all.
         fn write_tree<T: Tree<Self>>(
             tree: &T,
             writer: &mut dyn io::Write,
             config: &Config,
         ) -> io::Result<()> {
-            Value(build(tree)?).to_writer(writer, config.pretty)
+            let mut emitter = Emitter {
+                writer,
+                pretty: config.pretty,
+                started: false,
+            };
+            emitter.table(tree.layer()?, "", false)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Part of a value, broken into lists and maps for the first `depth`
+        /// levels, but whole below that.
+        struct Pieces<'a> {
+            value: &'a Toml,
+            depth: usize,
+        }
+
+        impl Tree<Value> for Pieces<'_> {
+            fn layer(&self) -> io::Result<Layer<'_, Value, Self>> {
+                let Some(depth) = self.depth.checked_sub(1) else {
+                    return Ok(Layer::Value(self.value));
+                };
+                let child = |value| Pieces { value, depth };
+                Ok(match self.value {
+                    Toml::Array(vs) => Layer::List(vs.iter().map(child).collect()),
+                    Toml::Table(fvs) => {
+                        Layer::Map(fvs.iter().map(|(f, v)| (f.clone(), child(v))).collect())
+                    }
+                    leaf => Layer::Leaf(Value(leaf.clone())),
+                })
+            }
+
+            fn is_map(&self) -> bool {
+                self.value.is_table()
+            }
+        }
+
+        #[test]
+        fn writes_what_toml_would() {
+            let samples = [
+                // scalars
+                "a = 1\nb = -7\nc = true\nd = 1.5\ne = 3.0\nf = -0.0\ng = 1e300",
+                "a = inf\nb = -inf\nc = nan",
+                "a = 1979-05-27T07:32:00Z\nb = 1979-05-27T07:32:00\nc = 1979-05-27\nd = 07:32:00.5",
+                r#"a = ""
+                   b = "it's"
+                   c = "\"quoted\""
+                   d = "'both\""
+                   e = "back\\slash"
+                   f = "two\nlines"
+                   g = "trailing\n"
+                   h = "\n"
+                   i = "\t\u0001é"
+                   j = "'''\n\"\"\"""#,
+                // keys that need quotes, including in headers
+                r#""" = 1
+                   "1" = 2
+                   "a.b" = 3
+                   "c d" = 4
+                   "é" = 5
+                   "\"" = 6
+                   "two\nlines" = 7
+                   ["x.y"."z w"]
+                   a = 1
+                   [["x.y"."'"]]
+                   a = 1"#,
+                // tables: empty, with only subtables, and with both
+                "",
+                "[a]",
+                "[a.b.c]",
+                "[a.b.c]\nd = 1",
+                "z = 1\n[a]\nz = 2\n[a.b]\nc = 3\n[a.d]\n[e]\nf = 4",
+                // arrays
+                "a = []\nb = [1]\nc = [1, 2]\nd = [[1, 2], [], [[3, 4]]]",
+                r#"a = [1, "two\nlines", {b = 3, c = [4, 5], d = {}}, [{e = 6}, {f = 7}]]"#,
+                // arrays of tables
+                "[[a]]",
+                "[[a]]\n[[a]]\nb = 1\n[[a]]",
+                "[[a]]\n[a.b]\nc = 1\n[[a]]\nd = 2\n[[a.e]]\n[[a.e]]\nf = 3\n[g]",
+                "[a]\nz = 1\n[[a.b]]\nc = [{d = 1}, 2]\n[[a.b.e]]\n[a.b.e.f]\ng = 3",
+            ];
+
+            for sample in samples {
+                let value = Toml::Table(serde_toml::from_str(sample).unwrap());
+                for pretty in [false, true] {
+                    let expected = if pretty {
+                        serde_toml::to_string_pretty(&value).unwrap()
+                    } else {
+                        serde_toml::to_string(&value).unwrap()
+                    };
+                    let config = Config {
+                        pretty,
+                        ..Config::default()
+                    };
+                    for depth in 0..8 {
+                        let value = &value;
+                        let mut out = Vec::new();
+                        Value::write_tree(&Pieces { value, depth }, &mut out, &config).unwrap();
+                        let out = String::from_utf8(out).unwrap();
+                        assert_eq!(out, expected, "{sample} at depth {depth}, pretty: {pretty}");
+                    }
+                }
+            }
         }
     }
 }
@@ -775,7 +1060,11 @@ pub mod yaml {
         level: usize,
     ) -> io::Result<()> {
         match layer {
-            Layer::Value(Value(value)) | Layer::Leaf(Value(value)) => {
+            Layer::Value(value) => {
+                let nested = Nested { value, level };
+                write!(writer, "{nested}")
+            }
+            Layer::Leaf(Value(value)) => {
                 let nested = Nested { value, level };
                 write!(writer, "{nested}")
             }
@@ -804,7 +1093,8 @@ pub mod yaml {
 
                     let layer = t.layer()?;
                     let is_block = match &layer {
-                        Layer::Value(Value(v)) | Layer::Leaf(Value(v)) => match v {
+                        Layer::Leaf(_) => false,
+                        Layer::Value(v) => match v {
                             Yaml::Array(vs) => !vs.is_empty(),
                             Yaml::Hash(fvs) => !fvs.is_empty(),
                             _ => false,
@@ -929,6 +1219,20 @@ pub mod yaml {
             }
         }
 
+        fn is_map(value: Self::Ref<'_>) -> bool {
+            match value {
+                Yaml::Hash(_) => true,
+                Yaml::Real(_)
+                | Yaml::Integer(_)
+                | Yaml::String(_)
+                | Yaml::Boolean(_)
+                | Yaml::Array(_)
+                | Yaml::Alias(_)
+                | Yaml::Null
+                | Yaml::BadValue => false,
+            }
+        }
+
         fn from_string(typ: Typ, contents: String, _config: &Config) -> Self {
             match typ {
                 Typ::Auto => {
@@ -1050,7 +1354,7 @@ pub mod yaml {
         impl Tree<Value> for Pieces {
             fn layer(&self) -> io::Result<Layer<'_, Value, Self>> {
                 let Some(depth) = self.depth.checked_sub(1) else {
-                    return Ok(Layer::Value(&self.value));
+                    return Ok(Layer::Value(self.value.as_ref()));
                 };
                 let child = |v: &Yaml| Pieces {
                     value: Value(v.clone()),
@@ -1065,6 +1369,10 @@ pub mod yaml {
                     ),
                     leaf => Layer::Leaf(Value(leaf.clone())),
                 })
+            }
+
+            fn is_map(&self) -> bool {
+                Value::is_map(self.value.as_ref())
             }
         }
 
