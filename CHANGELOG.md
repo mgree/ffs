@@ -11,6 +11,7 @@
 * Interrupting `ffs` (Ctrl-C, `SIGTERM`, or `SIGHUP`) unmounts and saves,
   instead of losing changes and leaving a broken mount. Interrupt it
   twice to exit even if the filesystem is still in use.
+* Read JSON much faster, by buffering the input.
   
 ## 0.2.0 - 2026-12-10
 
