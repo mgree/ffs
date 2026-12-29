@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::io::Error;
 use std::io::Read;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
@@ -87,6 +86,12 @@ fn pack_cli() -> Command {
                 .action(ArgAction::SetTrue)
         )
         .arg(
+            Arg::new("NOSWAP")
+                .help("Overwrites an existing output file in place, instead of replacing it with a new file")
+                .long("no-swap")
+                .action(ArgAction::SetTrue)
+        )
+        .arg(
             Arg::new("TARGET_FORMAT")
                 .help("Specify the target format explicitly (by default, automatically inferred from filename extension)")
                 .long("target")
@@ -116,6 +121,7 @@ pub fn config_from_pack_args() -> Config {
     config.allow_symlink_escape = args.get_flag("ALLOW_SYMLINK_ESCAPE");
     config.keep_macos_xattr_file = args.get_flag("KEEPMACOSDOT");
     config.pretty = args.get_flag("PRETTY");
+    config.swap = !args.get_flag("NOSWAP");
 
     config.symlink = if args.get_flag("FOLLOW_SYMLINKS") {
         Symlink::Follow
@@ -559,25 +565,22 @@ fn main() -> std::io::Result<()> {
 
     let folder = PathBuf::from(mount);
 
-    let mut writer = match config.output_writer() {
-        Ok(Some(writer)) => writer,
-        Ok(None) => return Ok(()),
-        Err(e) => {
-            error!("{e}");
-            std::process::exit(ERROR_STATUS_FUSE);
+    if config.output == Output::Quiet {
+        return Ok(());
+    }
+
+    fn output(v: &dyn Nodelike, config: &Config) -> std::io::Result<()> {
+        if let Some(mut writer) = config.output_writer()? {
+            v.to_writer(&mut writer, config.pretty)?;
+            writer.commit()?;
         }
-    };
+        Ok(())
+    }
 
     let mut packer: Pack = Pack::new();
 
     if let Some(v) = time_ns!("saving", packer.pack_boxed(folder, &config)?, config.timing) {
-        time_ns!(
-            "writing",
-            v.to_writer(&mut writer, config.pretty)
-                .and_then(|()| writer.flush()),
-            config.timing
-        )
-        .unwrap_or_else(|e| {
+        time_ns!("writing", output(&*v, &config), config.timing).unwrap_or_else(|e| {
             let Config { output_format, .. } = &config;
             error!("Unable to write {output_format} output: {e}");
             std::process::exit(ERROR_STATUS_FUSE);

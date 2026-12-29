@@ -603,15 +603,10 @@ impl<V: Nodelike> FSState<V> {
     where
         V: Clone,
     {
-        /// Serializes everything before opening the output: opening truncates
-        /// it, and we may be about to replace the only copy of the input.
         fn output<U: Nodelike>(v: U, config: &Config) -> io::Result<()> {
-            let mut contents = Vec::new();
-            v.to_writer(&mut contents, config.pretty)?;
-
             if let Some(mut writer) = config.output_writer()? {
-                writer.write_all(&contents)?;
-                writer.flush()?;
+                v.to_writer(&mut writer, config.pretty)?;
+                writer.commit()?;
             }
             Ok(())
         }

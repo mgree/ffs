@@ -21,6 +21,7 @@ complete -c pack -s L -d 'Follow all symlinks. For safety, you can also specify 
 complete -c pack -l allow-symlink-escape -d 'Allows pack to follow symlinks outside of the directory being packed.'
 complete -c pack -l keep-macos-xattr -d 'Include ._* extended attribute/resource fork files on macOS'
 complete -c pack -l no-output -d 'Disables output of filesystem (normally on stdout)'
+complete -c pack -l no-swap -d 'Overwrites an existing output file in place, instead of replacing it with a new file'
 complete -c pack -l pretty -d 'Pretty-print output (may increase size)'
 complete -c pack -s h -l help -d 'Print help'
 complete -c pack -s V -l version -d 'Print version'

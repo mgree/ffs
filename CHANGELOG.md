@@ -13,10 +13,13 @@
   twice to exit even if the filesystem is still in use.
 * Read JSON much faster, by buffering the input.
 * Report an error instead of panicking when input can't be parsed or
-  output can't be written, with exit status 1. `ffs` doesn't touch the
-  output file if the data can't be converted to the output format.
+  output can't be written, with exit status 1.
 * When `ffs` and `unpack` can't read the input, they remove the directory
   they created for it, so you can fix the input and try again.
+* `ffs` and `pack` replace the output file only once the new contents are
+  complete, instead of overwriting it in place, so a failed save doesn't
+  lose the old contents. Other hard links to the file keep the old
+  contents; `--no-swap` overwrites the file in place, as before.
   
 ## 0.2.0 - 2026-12-10
 

@@ -35,6 +35,7 @@ _pack() {
 '--allow-symlink-escape[Allows pack to follow symlinks outside of the directory being packed.]' \
 '--keep-macos-xattr[Include ._* extended attribute/resource fork files on macOS]' \
 '--no-output[Disables output of filesystem (normally on stdout)]' \
+'--no-swap[Overwrites an existing output file in place, instead of replacing it with a new file]' \
 '--pretty[Pretty-print output (may increase size)]' \
 '-h[Print help]' \
 '--help[Print help]' \

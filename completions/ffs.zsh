@@ -46,6 +46,7 @@ _ffs() {
 '--no-output[Disables output of filesystem (normally on stdout)]' \
 '-i[Writes the output back over the input file]' \
 '--in-place[Writes the output back over the input file]' \
+'--no-swap[Overwrites an existing output file in place, instead of replacing it with a new file]' \
 '--pretty[Pretty-print output (may increase size)]' \
 '-h[Print help]' \
 '--help[Print help]' \

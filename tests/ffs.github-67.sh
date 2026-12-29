@@ -13,6 +13,7 @@ PID=$!
 "$WAITFOR" mount "$MNT"
 
 "$WAITFOR" umount "$MNT" || fail unmount
+"$WAITFOR" exit $PID
 
 SORTED_OUT=$(mktemp)
 SORTED_ORIG=$(mktemp)

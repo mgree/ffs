@@ -92,9 +92,9 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - name: Install dependencies (FUSE, attr)
+      - name: Install dependencies (FUSE, attr, acl)
         run: |
-          sudo apt-get install fuse attr
+          sudo apt-get install fuse attr acl
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -102,7 +102,7 @@ jobs:
       - name: Build ffs and run unit tests
         run: |
           cargo build --verbose --release --bin ffs
-          cargo test -p ffs
+          cargo test -p ffs -p ffs-nodelike
 
       - name: Integration tests for ffs
         run: PATH="$PWD/target/release:$PATH" ./run_tests.sh
@@ -128,10 +128,10 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - name: Install dependencies (attr)
+      - name: Install dependencies (attr, acl)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install attr
+          sudo apt-get install attr acl
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -200,10 +200,10 @@ jobs:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
     steps:
-      - name: Install dependencies (FUSE, attr)
+      - name: Install dependencies (FUSE, attr, acl)
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get install fuse attr
+            sudo apt-get install fuse attr acl
           else
             echo Unsupported RUNNER_OS=$RUNNER_OS
             exit 1

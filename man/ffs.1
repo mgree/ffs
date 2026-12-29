@@ -52,6 +52,12 @@ Writes the output back over the input file
 \-\-no\-output
 Disables output of filesystem (normally on stdout)
 .TP
+\-\-no\-swap
+Overwrite an existing output file in place, instead of replacing it with
+a new file (see \f[I]\-\-output\f[R]).
+Any other hard links to it get the new contents, too, but a crash while
+saving can lose the old ones.
+.TP
 \-\-pretty
 Pretty\-print output (may increase size)
 .TP
@@ -104,6 +110,21 @@ specified when running on stdin
 .TP
 \-o, \-\-output \f[I]OUTPUT\f[R]
 Sets the output file for saving changes (defaults to stdout)
+.RS
+.PP
+An existing file is replaced only once the new contents are complete, so
+an error won\(aqt lose what was there.
+To do this, \f[I]ffs\f[R] writes to a temporary file in the same
+directory.
+If that\(aqs not possible, \f[I]ffs\f[R] overwrites the file instead;
+\f[I]\-\-no\-swap\f[R] makes it always do so.
+If \f[I]ffs\f[R] is killed while saving, it can leave the temporary file
+behind; it\(aqs named like \f[I].out.json.ffs\-1234\-0\f[R] and is safe
+to delete.
+.PP
+Replacing a file that has other hard links leaves them with the old
+contents (with a warning).
+.RE
 .TP
 \-\-munge \f[I]MUNGE\f[R]
 Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, and files
@@ -263,6 +284,11 @@ unmount the mountpoint using \f[I]umount\f[R].
 It\(aqs typical to run \f[I]ffs\f[R] in the background, since the
 program will not terminate until the userspace filesystem is unmounted.
 .PP
+\f[I]umount\f[R] can return before \f[I]ffs\f[R] has finished saving.
+Before using the output, wait for \f[I]ffs\f[R] to exit, e.g., with
+\f[I]wait\f[R] in the shell.
+Its exit status tells you whether your changes were saved.
+.PP
 Interrupting \f[I]ffs\f[R] (with Ctrl\-C, \f[I]SIGINT\f[R],
 \f[I]SIGTERM\f[R], or \f[I]SIGHUP\f[R]) also unmounts the filesystem and
 saves your changes.
@@ -283,9 +309,11 @@ If you had already downloaded the file to \f[I]commits.json\f[R], you
 could simply run:
 .IP
 .EX
-ffs \-i commits.json
+ffs \-i commits.json &
+FFS_PID=$!
 # do edits in commits directory
 umount commits
+wait $FFS_PID
 # changes are written back to commits.json (\-i is in\-place mode)
 .EE
 .PP
@@ -293,18 +321,23 @@ If you want to create a new file wholesale, the \f[I]\-\-new\f[R] flag
 is helpful.
 .IP
 .EX
-ffs \-\-new file.json
+ffs \-\-new file.json &
+FFS_PID=$!
 # do edits in file directory
 umount file
+wait $FFS_PID
 # corresponding json is in file.json
 .EE
 .PP
 To mount a JSON file and write back out a YAML file, you could run:
 .IP
 .EX
-ffs \-o output_data.yaml input_data.json
+ffs \-o output_data.yaml input_data.json &
+FFS_PID=$!
 # do edits in the input_data directory ffs created
 umount input_data
+wait $FFS_PID
+# corresponding yaml is in output_data.yaml
 .EE
 .PP
 When filenames are present, extensions will be used to infer the format

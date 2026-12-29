@@ -49,6 +49,12 @@ installed on your system to use *ffs*.
 
 : Disables output of filesystem (normally on stdout)
 
+--no-swap
+
+: Overwrite an existing output file in place, instead of replacing it
+  with a new file (see *--output*). Any other hard links to it get the
+  new contents, too, but a crash while saving can lose the old ones.
+
 --pretty
 
 : Pretty-print output (may increase size)
@@ -114,6 +120,16 @@ installed on your system to use *ffs*.
 -o, --output *OUTPUT*
 
 : Sets the output file for saving changes (defaults to stdout)
+
+  An existing file is replaced only once the new contents are complete,
+  so an error won't lose what was there. To do this, *ffs* writes to a
+  temporary file in the same directory. If that's not possible, *ffs*
+  overwrites the file instead; *--no-swap* makes it always do so. If
+  *ffs* is killed while saving, it can leave the temporary file behind;
+  it's named like *.out.json.ffs-1234-0* and is safe to delete.
+
+  Replacing a file that has other hard links leaves them with the old
+  contents (with a warning).
 
 --munge *MUNGE*
 
@@ -276,6 +292,10 @@ the mountpoint using *umount*. It's typical to run *ffs* in the
 background, since the program will not terminate until the userspace
 filesystem is unmounted.
 
+*umount* can return before *ffs* has finished saving. Before using the
+output, wait for *ffs* to exit, e.g., with *wait* in the shell. Its exit
+status tells you whether your changes were saved.
+
 Interrupting *ffs* (with Ctrl-C, *SIGINT*, *SIGTERM*, or *SIGHUP*) also
 unmounts the filesystem and saves your changes. If a program is still
 using the filesystem, *ffs* waits for it to finish; interrupt *ffs* again
@@ -293,27 +313,34 @@ curl https://api.github.com/repos/mgree/ffs/commits | ffs -m mnt -o commits.json
 If you had already downloaded the file to *commits.json*, you could simply run:
 
 ```shell
-ffs -i commits.json
+ffs -i commits.json &
+FFS_PID=$!
 # do edits in commits directory
 umount commits
+wait $FFS_PID
 # changes are written back to commits.json (-i is in-place mode)
 ```
 
 If you want to create a new file wholesale, the *--new* flag is helpful.
 
 ```shell
-ffs --new file.json
+ffs --new file.json &
+FFS_PID=$!
 # do edits in file directory
 umount file
+wait $FFS_PID
 # corresponding json is in file.json
 ```
 
 To mount a JSON file and write back out a YAML file, you could run:
 
 ```shell
-ffs -o output_data.yaml input_data.json
+ffs -o output_data.yaml input_data.json &
+FFS_PID=$!
 # do edits in the input_data directory ffs created
 umount input_data
+wait $FFS_PID
+# corresponding yaml is in output_data.yaml
 ```
 
 When filenames are present, extensions will be used to infer the
