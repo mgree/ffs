@@ -265,6 +265,36 @@ Setting \f[I]\-q\f[R] turns off all output; setting \f[I]\-d\f[R] sets
 \f[I]ffs=debug,nodelike=debug\f[R].
 To get more information from FUSE bindings, add \f[I]fuser\f[R], e.g.,
 \f[I]ffs=debug,fuser=info\f[R].
+.SH SIGNALS
+.TP
+SIGUSR1
+Reload: read the input file again, replacing everything in the
+filesystem.
+If there are unsaved changes or the input can\(aqt be read,
+\f[I]ffs\f[R] reports an error and keeps what it has.
+Reopen any files that were open before reloading; until then, using them
+can give errors or their old contents.
+Doesn\(aqt work with \f[I]\-\-new\f[R] or when reading from STDIN.
+.TP
+SIGUSR2
+Save: write the output now, and keep running.
+When writing to STDOUT, each signal writes another copy.
+(Several copies in a row aren\(aqt valid TOML.)
+If the output is a named pipe, something has to be reading it; if that
+program stops reading partway through, the filesystem waits for it.
+If the output\(aqs path goes through the mountpoint, \f[I]ffs\f[R]
+can\(aqt save until you unmount.
+When it can\(aqt save, \f[I]ffs\f[R] reports an error, and you can try
+again.
+.TP
+SIGINT, SIGTERM, SIGHUP
+Save, unmount, and exit.
+If a program is still using the filesystem, \f[I]ffs\f[R] waits for it
+to finish; signal \f[I]ffs\f[R] again to save and exit immediately.
+.PP
+\f[I]ffs\f[R] only handles these signals once it has mounted the
+filesystem.
+It ignores any that it was started ignoring, as with \f[I]nohup\f[R].
 .SH EXIT STATUS
 .TP
 0
@@ -289,11 +319,8 @@ Before using the output, wait for \f[I]ffs\f[R] to exit, e.g., with
 \f[I]wait\f[R] in the shell.
 Its exit status tells you whether your changes were saved.
 .PP
-Interrupting \f[I]ffs\f[R] (with Ctrl\-C, \f[I]SIGINT\f[R],
-\f[I]SIGTERM\f[R], or \f[I]SIGHUP\f[R]) also unmounts the filesystem and
-saves your changes.
-If a program is still using the filesystem, \f[I]ffs\f[R] waits for it
-to finish; interrupt \f[I]ffs\f[R] again to save and exit immediately.
+Interrupting \f[I]ffs\f[R] (e.g., with Ctrl\-C) also unmounts the
+filesystem and saves your changes; see \f[B]SIGNALS\f[R].
 .PP
 By default, \f[I]ffs\f[R] will work off of stdin, in which case you must
 specify a mountpoint with \f[I]\-m\f[R].
@@ -315,6 +342,18 @@ FFS_PID=$!
 umount commits
 wait $FFS_PID
 # changes are written back to commits.json (\-i is in\-place mode)
+.EE
+.PP
+You can also save without unmounting, or pick up changes that something
+else made to \f[I]commits.json\f[R]:
+.IP
+.EX
+ffs \-i commits.json &
+FFS_PID=$!
+# do edits in commits directory
+kill \-USR2 $FFS_PID # changes are written back to commits.json
+# something else changes commits.json
+kill \-USR1 $FFS_PID # changes show up in commits directory
 .EE
 .PP
 If you want to create a new file wholesale, the \f[I]\-\-new\f[R] flag

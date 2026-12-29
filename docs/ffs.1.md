@@ -268,6 +268,36 @@ RUST_LOG
   *-d* sets *ffs=debug,nodelike=debug*. To get more information from FUSE bindings, add *fuser*, e.g., 
   *ffs=debug,fuser=info*.
 
+# SIGNALS
+
+SIGUSR1
+
+: Reload: read the input file again, replacing everything in the
+  filesystem. If there are unsaved changes or the input can't be read,
+  *ffs* reports an error and keeps what it has. Reopen any files that
+  were open before reloading; until then, using them can give errors or
+  their old contents. Doesn't work with *--new* or when reading from
+  STDIN.
+
+SIGUSR2
+
+: Save: write the output now, and keep running. When writing to STDOUT,
+  each signal writes another copy. (Several copies in a row aren't valid
+  TOML.) If the output is a named pipe, something has to be reading it;
+  if that program stops reading partway through, the filesystem waits
+  for it. If the output's path goes through the mountpoint, *ffs* can't
+  save until you unmount. When it can't save, *ffs* reports an error,
+  and you can try again.
+
+SIGINT, SIGTERM, SIGHUP
+
+: Save, unmount, and exit. If a program is still using the filesystem,
+  *ffs* waits for it to finish; signal *ffs* again to save and exit
+  immediately.
+
+*ffs* only handles these signals once it has mounted the filesystem. It
+ignores any that it was started ignoring, as with *nohup*.
+
 # EXIT STATUS
 
 0
@@ -296,10 +326,8 @@ filesystem is unmounted.
 output, wait for *ffs* to exit, e.g., with *wait* in the shell. Its exit
 status tells you whether your changes were saved.
 
-Interrupting *ffs* (with Ctrl-C, *SIGINT*, *SIGTERM*, or *SIGHUP*) also
-unmounts the filesystem and saves your changes. If a program is still
-using the filesystem, *ffs* waits for it to finish; interrupt *ffs* again
-to save and exit immediately.
+Interrupting *ffs* (e.g., with Ctrl-C) also unmounts the filesystem and
+saves your changes; see **SIGNALS**.
 
 By default, *ffs* will work off of stdin, in which case you must
 specify a mountpoint with *-m*.  If you have a mountpoint/directory
@@ -319,6 +347,18 @@ FFS_PID=$!
 umount commits
 wait $FFS_PID
 # changes are written back to commits.json (-i is in-place mode)
+```
+
+You can also save without unmounting, or pick up changes that something
+else made to *commits.json*:
+
+```shell
+ffs -i commits.json &
+FFS_PID=$!
+# do edits in commits directory
+kill -USR2 $FFS_PID # changes are written back to commits.json
+# something else changes commits.json
+kill -USR1 $FFS_PID # changes show up in commits directory
 ```
 
 If you want to create a new file wholesale, the *--new* flag is helpful.

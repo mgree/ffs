@@ -548,7 +548,7 @@ impl<V: Nodelike> Tree<V> for PackTree<'_> {
 
 /// Packs a directory into the configured output.
 fn run_pack(folder: PathBuf, config: &Config) -> io::Result<()> {
-    let Some(mut writer) = config.output_writer()? else {
+    let Some(mut writer) = config.output_writer(true)? else {
         return Ok(());
     };
 

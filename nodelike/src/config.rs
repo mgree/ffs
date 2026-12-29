@@ -293,7 +293,10 @@ impl Config {
     ///
     /// A return of `None` means no output should be provided. The output isn't
     /// saved until you call `OutputWriter::commit`.
-    pub fn output_writer(&self) -> io::Result<Option<OutputWriter>> {
+    ///
+    /// When the output is a named pipe that nothing is reading, `wait` says
+    /// whether to wait for a reader or return an error.
+    pub fn output_writer(&self, wait: bool) -> io::Result<Option<OutputWriter>> {
         match &self.output {
             Output::Stdout => {
                 debug!("outputting on STDOUT");
@@ -301,7 +304,7 @@ impl Config {
             }
             Output::File(path) => {
                 debug!("output {}", path.display());
-                let writer = OutputWriter::file(path, self.swap).map_err(|e| {
+                let writer = OutputWriter::file(path, self.swap, wait).map_err(|e| {
                     let path = path.display();
                     let msg = format!("Unable to open {path} for output: {e}");
                     io::Error::new(e.kind(), msg)

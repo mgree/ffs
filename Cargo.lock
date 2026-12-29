@@ -182,6 +182,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
