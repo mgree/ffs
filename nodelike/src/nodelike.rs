@@ -437,6 +437,14 @@ pub mod toml {
         }
     }
 
+    /// Reads a float that hasn't been tagged as one. Rust also accepts words like
+    /// `Nan` and `infinity`, which are more likely to be text.
+    fn guess_float(s: &str) -> Option<f64> {
+        let n = f64::from_str(s).ok()?;
+        let word = s.strip_prefix(['+', '-']).unwrap_or(s);
+        (n.is_finite() || word == "inf" || word == "nan").then_some(n)
+    }
+
     fn toml_size(v: &Toml) -> usize {
         match v {
             Toml::Boolean(_)
@@ -705,7 +713,7 @@ pub mod toml {
                         Toml::Boolean(false)
                     } else if let Ok(n) = i64::from_str(&contents) {
                         Toml::Integer(n)
-                    } else if let Ok(n) = f64::from_str(&contents) {
+                    } else if let Some(n) = guess_float(&contents) {
                         Toml::Float(n)
                     } else if let Ok(datetime) = str::parse(&contents) {
                         Toml::Datetime(datetime)
@@ -955,8 +963,51 @@ pub mod yaml {
                 in_header: true,
             };
             yaml_rust::YamlEmitter::new(&mut writer)
-                .dump(self.value)
+                .dump(&add_quotes(self.value))
                 .map_err(|_| std::fmt::Error)
+        }
+    }
+
+    /// `yaml_rust` would write some strings (like `0o17`) without quotes, and then
+    /// read them back as numbers.
+    fn is_misread(s: &str) -> bool {
+        // it already puts quotes around anything else that looks like a number
+        s.starts_with(['0', '+']) && Yaml::from_str(s).as_str().is_none()
+    }
+
+    fn has_misread(v: &Yaml) -> bool {
+        match v {
+            Yaml::String(s) => is_misread(s),
+            Yaml::Array(vs) => vs.iter().any(has_misread),
+            Yaml::Hash(fvs) => fvs.iter().any(|(f, v)| has_misread(f) || has_misread(v)),
+            Yaml::Real(_)
+            | Yaml::Integer(_)
+            | Yaml::Boolean(_)
+            | Yaml::Alias(_)
+            | Yaml::Null
+            | Yaml::BadValue => false,
+        }
+    }
+
+    /// Puts quotes around strings that would be misread. This only copies values
+    /// that have any, which are rare.
+    fn add_quotes(v: &Yaml) -> Cow<'_, Yaml> {
+        fn quote(v: &Yaml) -> Yaml {
+            match v {
+                // reals are written as they are
+                Yaml::String(s) if is_misread(s) => Yaml::Real(format!("\"{s}\"")),
+                Yaml::Array(vs) => Yaml::Array(vs.iter().map(quote).collect()),
+                Yaml::Hash(fvs) => {
+                    Yaml::Hash(fvs.iter().map(|(f, v)| (quote(f), quote(v))).collect())
+                }
+                leaf => leaf.clone(),
+            }
+        }
+
+        if has_misread(v) {
+            Cow::Owned(quote(v))
+        } else {
+            Cow::Borrowed(v)
         }
     }
 
@@ -970,7 +1021,7 @@ pub mod yaml {
     }
 
     /// Writes a tree just as `YamlEmitter` would write its value (which needs to
-    /// have all of it at once).
+    /// have all of it at once), except for `add_quotes`.
     fn emit<T: Tree<Value>>(
         layer: &Layer<'_, Value, T>,
         writer: &mut dyn io::Write,
@@ -1309,6 +1360,25 @@ pub mod yaml {
                     let out = String::from_utf8(out).unwrap();
                     assert_eq!(out, expected, "{sample} at depth {depth}");
                 }
+            }
+        }
+
+        #[test]
+        fn strings_are_still_strings() {
+            let misread = [
+                "0o17", "0o+7", "++5", "+.inf", "0x1f", "+5", "017", "NaN", "1e5",
+            ];
+            let array = Yaml::Array(misread.map(|s| Yaml::String(s.into())).into());
+            let hash = misread.map(|s| (Yaml::String(s.into()), array.clone()));
+            let value = Value(Yaml::Hash(hash.into_iter().collect()));
+
+            for depth in 0..4 {
+                let value = value.clone();
+                let expected = value.0.clone();
+                let mut out = Vec::new();
+                Value::write_tree(&Pieces { value, depth }, &mut out, &Config::default()).unwrap();
+                let read = Value::from_reader(out.as_slice()).unwrap();
+                assert_eq!(read.0, expected, "at depth {depth}");
             }
         }
     }
