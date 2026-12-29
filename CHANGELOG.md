@@ -27,6 +27,10 @@
 * Always put quotes around binary files' contents (in base64) in YAML.
 * Send `ffs` a `SIGUSR1` to reload its input file and a `SIGUSR2` to save
   without unmounting.
+* Breaking changes to `ffs-nodelike`: save with `Nodelike::write_tree` and
+  the new `Tree` trait, which replace `to_writer`, `from_list_dir`,
+  `from_named_dir`, and `from_bytes`. `Config::try_decode_base64` is gone;
+  nothing could turn it on.
   
 ## 0.2.0 - 2026-12-10
 
