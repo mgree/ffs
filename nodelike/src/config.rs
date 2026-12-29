@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
@@ -59,7 +60,7 @@ pub fn cli_base(name: impl Into<clap::builder::Str>) -> clap::Command {
         )
         .arg(
             Arg::new("MUNGE")
-                .help("Set the name munging policy; applies to '.', '..', and files with NUL and '/' in them")
+                .help("Set the name munging policy; applies to '.', '..', empty names, and names with NUL and '/' in them")
                 .long("munge")
                 .value_name("MUNGE")
                 .default_value("rename")
@@ -229,17 +230,50 @@ impl Config {
     }
 
     pub fn valid_name(&self, s: &str) -> bool {
-        s != "." && s != ".." && !s.contains('\0') && !s.contains('/')
+        !s.is_empty() && s != "." && s != ".." && !s.contains('\0') && !s.contains('/')
     }
 
-    pub fn normalize_name(&self, s: String) -> String {
-        if s == "." {
+    fn normalize_name(&self, s: &str) -> String {
+        if s.is_empty() {
+            "_".into()
+        } else if s == "." {
             "_.".into()
         } else if s == ".." {
             "_..".into()
         } else {
             s.replace('\0', "_NUL_").replace('/', "_SLASH_")
         }
+    }
+
+    /// Finds a valid filename for each field of a map, or drops the field,
+    /// depending on `munge`. Fields that had to be renamed come with their
+    /// original names.
+    pub fn munge_names<V>(&self, fields: Vec<(String, V)>) -> Vec<(String, Option<String>, V)> {
+        // new names mustn't clash with any of the others, even later ones
+        let mut taken = HashSet::new();
+        if fields.iter().any(|(field, _)| !self.valid_name(field)) {
+            taken.extend(fields.iter().map(|(field, _)| field.clone()));
+        }
+
+        let mut munged = Vec::with_capacity(fields.len());
+        for (field, value) in fields {
+            if self.valid_name(&field) {
+                munged.push((field, None, value));
+                continue;
+            }
+
+            match self.munge {
+                Munge::Rename => {
+                    let mut name = self.normalize_name(&field);
+                    while !taken.insert(name.clone()) {
+                        name.push('_');
+                    }
+                    munged.push((name, Some(field), value));
+                }
+                Munge::Filter => warn!("skipping '{field}'"),
+            }
+        }
+        munged
     }
 
     #[cfg(target_os = "macos")]

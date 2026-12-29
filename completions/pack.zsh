@@ -16,7 +16,7 @@ _pack() {
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
 '--completions=[Generate shell completions (and exit)]:SHELL:(bash elvish fish powershell zsh)' \
-'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', and files with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
+'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', empty names, and names with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
 '--max-depth=[Maximum depth of filesystem traversal allowed for \`pack\`]:MAXDEPTH:_default' \
 '-o+[Sets the output file for saving changes (defaults to stdout)]:OUTPUT:_default' \
 '--output=[Sets the output file for saving changes (defaults to stdout)]:OUTPUT:_default' \

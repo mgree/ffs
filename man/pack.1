@@ -90,14 +90,14 @@ Don\(aqt descend more than \f[I]MAXDEPTH\f[R] levels below
 \f[I]INPUT\f[R]
 .TP
 \-\-munge \f[I]MUNGE\f[R]
-Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, and files
-with NUL and \(aq/\(aq in them [default: rename] [possible values:
-filter, rename]
+Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, empty
+names, and names with NUL and \(aq/\(aq in them [default: rename]
+[possible values: filter, rename]
 .RS
 .IP \(bu 2
 Under \f[I]\-\-munge rename\f[R] (the default), fields named \(aq.\(aq
 and \(aq..\(aq will be renamed to \(aq_.\(aq and \(aq_..\(aq,
-respectively.
+respectively, and fields with empty names to \(aq_\(aq.
 Every NUL byte will be replaced with the text \(aq_NUL_\(aq and every
 forward slash will be replaced with the text \(aq_SLASH_\(aq.
 If a file\(aqs \f[I]user.original_name\f[R] extended attribute (as set
@@ -107,8 +107,9 @@ field called \(aq..\(aq, and \(aqand_SLASH_or\(aq will be turned back
 into \(aqand/or\(aq.
 Files without the attribute keep their current names.
 .IP \(bu 2
-Under \f[I]\-\-munge filter\f[R], fields named \(aq.\(aq, \(aq..\(aq, or
-with NUL or \(aq/\(aq in them will simply be dropped (with a warning).
+Under \f[I]\-\-munge filter\f[R], fields named \(aq.\(aq, \(aq..\(aq,
+with empty names, or with NUL or \(aq/\(aq in them will simply be
+dropped (with a warning).
 .RE
 .TP
 \-o, \-\-output \f[I]OUTPUT\f[R]

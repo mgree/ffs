@@ -3,7 +3,7 @@ elvish\t''
 fish\t''
 powershell\t''
 zsh\t''"
-complete -c pack -l munge -d 'Set the name munging policy; applies to \'.\', \'..\', and files with NUL and \'/\' in them' -r -f -a "filter\t''
+complete -c pack -l munge -d 'Set the name munging policy; applies to \'.\', \'..\', empty names, and names with NUL and \'/\' in them' -r -f -a "filter\t''
 rename\t''"
 complete -c pack -l max-depth -d 'Maximum depth of filesystem traversal allowed for `pack`' -r
 complete -c pack -s o -l output -d 'Sets the output file for saving changes (defaults to stdout)' -r

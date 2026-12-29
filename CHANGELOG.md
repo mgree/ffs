@@ -27,6 +27,11 @@
 * Save faster and use less memory: `ffs` and `pack` write output as they
   go, instead of building a copy of all of the data first, and
   `ffs` converts between formats without loading everything.
+* Support fields with empty names, which are now files called `_`. See
+  `--munge`.
+* Fix data loss when renaming a field (say, `.` to `_.`) gave it the same
+  name as another one.
+* `pack` reports an error instead of panicking when names aren't UTF-8.
 * YAML output ends with a newline.
 * Always put quotes around binary files' contents (in base64) in YAML.
 * Send `ffs` a `SIGUSR1` to reload its input file and a `SIGUSR2` to save

@@ -375,30 +375,7 @@ impl<V: Nodelike> FSState<V> {
             Node::Map(fvs) => {
                 let mut children = BTreeMap::new();
                 let mut new_nodes = Vec::with_capacity(fvs.len());
-                for (field, child) in fvs.into_iter() {
-                    let original = field.clone();
-
-                    let nfield = if !self.config.valid_name(&original) {
-                        match self.config.munge {
-                            Munge::Rename => {
-                                let mut nfield = self.config.normalize_name(field);
-
-                                // TODO 2021-07-08 could be better to check fvs, but it's a vec now... :/
-                                while children.contains_key(&nfield) {
-                                    nfield.push('_');
-                                }
-
-                                nfield
-                            }
-                            Munge::Filter => {
-                                warn!("skipping '{field}'");
-                                continue;
-                            }
-                        }
-                    } else {
-                        field
-                    };
-
+                for (name, original_name, child) in self.config.munge_names(fvs) {
                     let kind = filetype_for(&child);
                     let child_id = self.fresh_inode(
                         inum,
@@ -407,18 +384,12 @@ impl<V: Nodelike> FSState<V> {
                         gid,
                         mode(&self.config, kind) as u32,
                     );
-                    let original_name = if original != nfield {
-                        info!(
-                            "renamed {original} to {nfield} (inode {child_id} with parent {inum})"
-                        );
-                        Some(original)
-                    } else {
-                        assert!(self.config.valid_name(&original));
-                        None
-                    };
+                    if let Some(original) = &original_name {
+                        info!("renamed {original} to {name} (inode {child_id} with parent {inum})");
+                    }
 
                     children.insert(
-                        nfield,
+                        name,
                         DirEntry {
                             kind,
                             original_name,

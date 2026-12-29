@@ -393,8 +393,9 @@ impl<'a> Pack<'a> {
             };
         }
 
-        // convert detected xattr from Vec to str
-        let mut path_type: &str = str::from_utf8(&path_type).unwrap();
+        // types that aren't UTF-8 can't be valid, so it's okay to change them
+        let path_type = String::from_utf8_lossy(&path_type);
+        let mut path_type: &str = &path_type;
 
         // resolve path type if it is 'auto'
         if path.is_dir() && (path_type == "auto" || path_type != "named" && path_type != "list") {
@@ -405,18 +406,21 @@ impl<'a> Pack<'a> {
                 );
             }
             let mut count = 0;
-            let all_files_begin_with_num = fs::read_dir(path.clone())?
-                .map(|res| res.map(|e| e.path()))
-                .map(|e| e.unwrap().file_name().unwrap().to_str().unwrap().to_owned())
-                .filter(|filename| self.temp_name.as_deref() != Some(OsStr::new(filename)))
-                .all(|filename| {
-                    count += 1;
+            let mut all_files_begin_with_num = true;
+            for entry in fs::read_dir(&path)? {
+                let filename = entry?.file_name();
+                if Some(&filename) == self.temp_name.as_ref() {
+                    continue;
+                }
 
-                    filename.chars().nth(0).unwrap().is_ascii_digit()
-                        || filename.len() > 1
-                            && filename.chars().nth(0).unwrap() == '-'
-                            && filename.chars().nth(1).unwrap().is_ascii_digit()
-                });
+                count += 1;
+                let filename = filename.as_encoded_bytes();
+                all_files_begin_with_num &= filename
+                    .strip_prefix(b"-")
+                    .unwrap_or(filename)
+                    .first()
+                    .is_some_and(u8::is_ascii_digit);
+            }
             if all_files_begin_with_num && count > 0 {
                 path_type = "list"
             } else {
@@ -458,7 +462,13 @@ impl PackTree<'_> {
                 continue;
             }
 
-            let name = name.to_str().unwrap();
+            let Some(name) = name.to_str() else {
+                let path = entry.path();
+                let path = path.display();
+                return Err(io::Error::other(format!(
+                    "The name of '{path}' isn't valid UTF-8"
+                )));
+            };
             if self.pack.config.ignored_file(name) {
                 let path = entry.path();
                 let path = path.display();
@@ -471,23 +481,28 @@ impl PackTree<'_> {
     }
 
     /// The name to use for a file in a named directory.
-    fn original_name(&self, name: String, path: &Path) -> String {
+    fn original_name(&self, name: String, path: &Path) -> io::Result<String> {
         let config = self.pack.config;
         match xattr::get(path, "user.original_name") {
             Ok(Some(original_name)) if config.allow_xattr => {
-                let old_name = str::from_utf8(&original_name).unwrap();
-                if !config.valid_name(old_name) {
+                let old_name = str::from_utf8(&original_name).map_err(|_| {
+                    let path = path.display();
+                    io::Error::other(format!(
+                        "The original name of '{path}' (in user.original_name) isn't valid UTF-8"
+                    ))
+                })?;
+                Ok(if !config.valid_name(old_name) {
                     // original name must have been munged, so restore original
                     old_name.to_string()
                 } else {
                     // original name wasn't munged, keep the current name
                     // in case it was renamed
                     name
-                }
+                })
             }
             // use current name because either --no-xattr is set,
             // xattr is None, or getting xattr on file (like ._ files) errors
-            Ok(_) | Err(_) => name,
+            Ok(_) | Err(_) => Ok(name),
         }
     }
 }
@@ -504,7 +519,7 @@ impl<V: Nodelike> Tree<V> for PackTree<'_> {
                 // restoring the original names can change the order
                 let mut entries = BTreeMap::new();
                 for (name, path) in files {
-                    let name = self.original_name(name, &path);
+                    let name = self.original_name(name, &path)?;
                     if let Some(tree) = self.pack.tree(path, self.depth + 1)? {
                         entries.insert(name, tree);
                     }

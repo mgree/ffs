@@ -3,7 +3,7 @@ elvish\t''
 fish\t''
 powershell\t''
 zsh\t''"
-complete -c ffs -l munge -d 'Set the name munging policy; applies to \'.\', \'..\', and files with NUL and \'/\' in them' -r -f -a "filter\t''
+complete -c ffs -l munge -d 'Set the name munging policy; applies to \'.\', \'..\', empty names, and names with NUL and \'/\' in them' -r -f -a "filter\t''
 rename\t''"
 complete -c ffs -s u -l uid -d 'Sets the user id of the generated filesystem (defaults to current effective user id)' -r
 complete -c ffs -s g -l gid -d 'Sets the group id of the generated filesystem (defaults to current effective group id)' -r

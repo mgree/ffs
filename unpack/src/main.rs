@@ -6,9 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use nodelike::config::{
-    Config, ERROR_STATUS_CLI, ERROR_STATUS_FUSE, Input, Munge, POSSIBLE_FORMATS,
-};
+use nodelike::config::{Config, ERROR_STATUS_CLI, ERROR_STATUS_FUSE, Input, POSSIBLE_FORMATS};
 use nodelike::{Format, Node, Nodelike, ParseFormatError, Typ, json, toml, yaml};
 
 fn unpack_cli() -> Command {
@@ -256,35 +254,9 @@ fn unpack<V: Nodelike>(root: V, root_path: PathBuf, config: &Config) -> std::io:
                 }
 
                 // enqueue children with appropriate names
-                let mut child_names = std::collections::HashSet::new();
-                for (field, child) in fvs.into_iter() {
-                    let original = field.clone();
-
-                    // munge name to be valid and unique
-                    let name = if !config.valid_name(&original) {
-                        match config.munge {
-                            Munge::Rename => {
-                                let mut nfield = config.normalize_name(field);
-
-                                while child_names.contains(&nfield) {
-                                    nfield.push('_');
-                                }
-
-                                nfield
-                            }
-                            Munge::Filter => {
-                                // TODO(mmg) 2023-03-06 support logging
-                                warn!("skipping '{field}'");
-                                continue;
-                            }
-                        }
-                    } else {
-                        field
-                    };
-                    child_names.insert(name.clone());
-
-                    let child_path = path.join(name);
-                    queue.push_back((child, child_path, Some(original)));
+                for (name, original, child) in config.munge_names(fvs) {
+                    let child_path = path.join(&name);
+                    queue.push_back((child, child_path, Some(original.unwrap_or(name))));
                 }
             }
         }

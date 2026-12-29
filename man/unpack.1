@@ -75,14 +75,14 @@ directory \f[I]FILE\f[R]; when reading from stdin, \f[I]\-\-into\f[R] is
 required.
 .TP
 \-\-munge \f[I]MUNGE\f[R]
-Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, and files
-with NUL and \(aq/\(aq in them [default: rename] [possible values:
-filter, rename]
+Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, empty
+names, and names with NUL and \(aq/\(aq in them [default: rename]
+[possible values: filter, rename]
 .RS
 .IP \(bu 2
 Under \f[I]\-\-munge rename\f[R] (the default), fields named \(aq.\(aq
 and \(aq..\(aq will be renamed to \(aq_.\(aq and \(aq_..\(aq,
-respectively.
+respectively, and fields with empty names to \(aq_\(aq.
 Every NUL byte will be replaced with the text \(aq_NUL_\(aq and every
 forward slash will be replaced with the text \(aq_SLASH_\(aq.
 The original names are recorded in the \f[I]user.original_name\f[R]
@@ -90,8 +90,9 @@ extended attribute, so that \f[I]pack\f[R](1) can restore them, i.e.,
 \(aq_..\(aq will turn back into a field called \(aq..\(aq, and
 \(aqand_SLASH_or\(aq will be turned back into \(aqand/or\(aq.
 .IP \(bu 2
-Under \f[I]\-\-munge filter\f[R], fields named \(aq.\(aq, \(aq..\(aq, or
-with NUL or \(aq/\(aq in them will simply be dropped (with a warning).
+Under \f[I]\-\-munge filter\f[R], fields named \(aq.\(aq, \(aq..\(aq,
+with empty names, or with NUL or \(aq/\(aq in them will simply be
+dropped (with a warning).
 .RE
 .TP
 \-t, \-\-type \f[I]TYPE\f[R]

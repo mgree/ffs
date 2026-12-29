@@ -127,14 +127,14 @@ contents (with a warning).
 .RE
 .TP
 \-\-munge \f[I]MUNGE\f[R]
-Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, and files
-with NUL and \(aq/\(aq in them [default: rename] [possible values:
-filter, rename]
+Set the name munging policy; applies to \(aq.\(aq, \(aq..\(aq, empty
+names, and names with NUL and \(aq/\(aq in them [default: rename]
+[possible values: filter, rename]
 .RS
 .IP \(bu 2
 Under \f[I]\-\-munge rename\f[R] (the default), fields named \(aq.\(aq
 and \(aq..\(aq will be renamed to \(aq_.\(aq and \(aq_..\(aq,
-respectively.
+respectively, and fields with empty names to \(aq_\(aq.
 Every NUL byte will be replaced with the text \(aq_NUL_\(aq and every
 forward slash will be replaced with the text \(aq_SLASH_\(aq.
 Unless you manually change the name of these renamed files, they will be
@@ -143,8 +143,9 @@ into a field called \(aq..\(aq, and \(aqand_SLASH_or\(aq will be turned
 back into \(aqand/or\(aq.
 New files created with such names will not be converted back.
 .IP \(bu 2
-Under \f[I]\-\-munge filter\f[R], fields named \(aq.\(aq, \(aq..\(aq, or
-with NUL or \(aq/\(aq in them will simply be dropped (with a warning).
+Under \f[I]\-\-munge filter\f[R], fields named \(aq.\(aq, \(aq..\(aq,
+with empty names, or with NUL or \(aq/\(aq in them will simply be
+dropped (with a warning).
 .RE
 .TP
 \-\-new \f[I]NEW\f[R]
