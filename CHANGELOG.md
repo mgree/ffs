@@ -27,6 +27,8 @@
 * Save faster and use less memory: `ffs` and `pack` write output as they
   go, instead of building a copy of all of the data first, and
   `ffs` converts between formats without loading everything.
+* `ffs` uses less memory for big inputs, and each reload leaves much less
+  behind.
 * Support fields with empty names, which are now files called `_`. See
   `--munge`.
 * Fix data loss when renaming a field (say, `.` to `_.`) gave it the same

@@ -36,7 +36,10 @@ pub struct FS<V: Nodelike> {
 #[derive(Debug)]
 pub struct FSState<V: Nodelike> {
     /// Vector of nullable inodes; the index is the inode number.
-    inodes: Vec<Option<INode<V>>>,
+    ///
+    /// We never reuse inode numbers, so the slots of old inodes stay around;
+    /// boxing the inodes keeps those slots small.
+    inodes: Vec<Option<Box<INode<V>>>>,
     /// Configuration, which determines various file attributes.
     config: Arc<Config>,
     /// Dirty bit: set to `true` when there are changes we haven't written
@@ -254,7 +257,7 @@ impl<V: Nodelike> FSState<V> {
         };
         let root = INode::new(INodeNo::ROOT, INodeNo::ROOT, entry, &self.config);
 
-        let old_root = self.inodes[INodeNo::ROOT.0 as usize].replace(root);
+        let old_root = self.inodes[INodeNo::ROOT.0 as usize].replace(Box::new(root));
         for inode in self.inodes.iter_mut().skip(INodeNo::ROOT.0 as usize + 1) {
             *inode = None;
         }
@@ -293,8 +296,8 @@ impl<V: Nodelike> FSState<V> {
         let inum = INodeNo(self.inodes.len() as u64);
         let mode = (mode & 0o777) as u16;
 
-        self.inodes
-            .push(Some(INode::with_mode(parent, inum, entry, uid, gid, mode)));
+        let inode = INode::with_mode(parent, inum, entry, uid, gid, mode);
+        self.inodes.push(Some(Box::new(inode)));
 
         inum
     }
