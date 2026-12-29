@@ -14,6 +14,10 @@
 * Read JSON much faster, by buffering the input.
 * Report an error instead of panicking when input can't be parsed or
   output can't be written, with exit status 1.
+* Fix `ffs` and `unpack` treating pipes, like `<(cmd)`, as empty files.
+* Fix strings like `0o17` turning into numbers when saved as YAML.
+* `pack` and `ffs` no longer save text like `Nan` and `infinity` as floats
+  in TOML. (`inf` and `nan` are still floats.)
 * When `ffs` and `unpack` can't read the input, they remove the directory
   they created for it, so you can fix the input and try again.
 * `ffs` and `pack` replace the output file only once the new contents are

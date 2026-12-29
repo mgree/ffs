@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -265,25 +265,25 @@ impl Config {
     /// Generate a reader for input
     ///
     /// A return of `None` means to start from an empty named directory.
-    /// When `--strict` is not set, a zero-byte file is treated as empty.
+    /// When `--strict` is not set, a file with nothing in it is treated as empty.
     pub fn input_reader(&self) -> io::Result<Option<Box<dyn io::Read>>> {
         match &self.input {
             Input::Stdin => Ok(Some(Box::new(io::stdin()))),
             Input::File(file) => {
-                if !self.strict
-                    && let Ok(meta) = std::fs::metadata(file)
-                    && meta.len() == 0
-                {
-                    debug!("Empty file detected, treating as empty input");
-                    return Ok(None);
-                }
                 let fmt = self.input_format;
                 let file = File::open(file).map_err(|e| {
                     let path = file.display();
                     let msg = format!("Unable to open {path} for {fmt} input: {e}");
                     io::Error::new(e.kind(), msg)
                 })?;
-                Ok(Some(Box::new(file)))
+
+                // we can't go by the file's length, which is 0 for (say) pipes
+                let mut reader = BufReader::new(file);
+                if !self.strict && reader.fill_buf().is_ok_and(<[u8]>::is_empty) {
+                    debug!("Empty file detected, treating as empty input");
+                    return Ok(None);
+                }
+                Ok(Some(Box::new(reader)))
             }
             Input::Empty => Ok(None),
         }
