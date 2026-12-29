@@ -182,6 +182,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "regex",
+ "serde",
  "serde_json",
  "tempfile",
  "toml",
