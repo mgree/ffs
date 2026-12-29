@@ -16,7 +16,7 @@ _ffs() {
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
 '--completions=[Generate shell completions (and exit)]:SHELL:(bash elvish fish powershell zsh)' \
-'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', and files with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
+'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', empty names, and names with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
 '-u+[Sets the user id of the generated filesystem (defaults to current effective user id)]:UID:_default' \
 '--uid=[Sets the user id of the generated filesystem (defaults to current effective user id)]:UID:_default' \
 '-g+[Sets the group id of the generated filesystem (defaults to current effective group id)]:GID:_default' \

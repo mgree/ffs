@@ -16,7 +16,7 @@ _unpack() {
     local context curcontext="$curcontext" state line
     _arguments "${_arguments_options[@]}" : \
 '--completions=[Generate shell completions (and exit)]:SHELL:(bash elvish fish powershell zsh)' \
-'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', and files with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
+'--munge=[Set the name munging policy; applies to '\''.'\'', '\''..'\'', empty names, and names with NUL and '\''/'\'' in them]:MUNGE:(filter rename)' \
 '-t+[Specify the format type explicitly (by default, automatically inferred from filename extension)]:TYPE:(json toml yaml)' \
 '--type=[Specify the format type explicitly (by default, automatically inferred from filename extension)]:TYPE:(json toml yaml)' \
 '-i+[Sets the directory in which to unpack the file; will be inferred when using a file, but must be specified when running on stdin]:INTO:_default' \

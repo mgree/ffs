@@ -133,21 +133,21 @@ installed on your system to use *ffs*.
 
 --munge *MUNGE*
 
-: Set the name munging policy; applies to '.', '..', and files with
-  NUL and '/' in them [default: rename] [possible values: filter,
-  rename] 
+: Set the name munging policy; applies to '.', '..', empty names,
+  and names with NUL and '/' in them [default: rename] [possible
+  values: filter, rename] 
   
     - Under *--munge rename* (the default), fields named '.' and '..'
-      will be renamed to '\_.' and '\_..', respectively. Every NUL
-      byte will be replaced with the text '\_NUL\_' and every forward
+      will be renamed to '\_.' and '\_..', respectively, and fields
+      with empty names to '\_'. Every NUL byte will be replaced with the text '\_NUL\_' and every forward
       slash will be replaced with the text '\_SLASH\_'. Unless you
       manually change the name of these renamed files, they will be
       saved back with their original names, i.e., '\_..' will turn back
       into a field called '..', and 'and\_SLASH\_or' will be turned back
       into 'and/or'. New files created with such names will not be
       converted back.
-    - Under *--munge filter*, fields named '.', '..', or with NUL or
-      '/' in them will simply be dropped (with a warning).
+    - Under *--munge filter*, fields named '.', '..', with empty names, or
+      with NUL or '/' in them will simply be dropped (with a warning).
 
 --new *NEW*
 

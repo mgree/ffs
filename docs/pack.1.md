@@ -99,20 +99,20 @@ recorded (see **Data model** below).
 
 --munge *MUNGE*
 
-: Set the name munging policy; applies to '.', '..', and files with
-  NUL and '/' in them [default: rename] [possible values: filter,
-  rename]
+: Set the name munging policy; applies to '.', '..', empty names,
+  and names with NUL and '/' in them [default: rename] [possible
+  values: filter, rename]
   
     - Under *--munge rename* (the default), fields named '.' and '..'
-      will be renamed to '\_.' and '\_..', respectively. Every NUL
-      byte will be replaced with the text '\_NUL\_' and every forward
+      will be renamed to '\_.' and '\_..', respectively, and fields
+      with empty names to '\_'. Every NUL byte will be replaced with the text '\_NUL\_' and every forward
       slash will be replaced with the text '\_SLASH\_'. If a file's *user.original\_name* extended
       attribute (as set by *unpack*(1)) holds a name that had to be
       munged, *pack* restores it, i.e., '\_..' will turn back into a
       field called '..', and 'and\_SLASH\_or' will be turned back into
       'and/or'. Files without the attribute keep their current names.
-    - Under *--munge filter*, fields named '.', '..', or with NUL or
-      '/' in them will simply be dropped (with a warning).
+    - Under *--munge filter*, fields named '.', '..', with empty names, or
+      with NUL or '/' in them will simply be dropped (with a warning).
 
 -o, --output *OUTPUT*
 

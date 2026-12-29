@@ -3,7 +3,7 @@ elvish\t''
 fish\t''
 powershell\t''
 zsh\t''"
-complete -c unpack -l munge -d 'Set the name munging policy; applies to \'.\', \'..\', and files with NUL and \'/\' in them' -r -f -a "filter\t''
+complete -c unpack -l munge -d 'Set the name munging policy; applies to \'.\', \'..\', empty names, and names with NUL and \'/\' in them' -r -f -a "filter\t''
 rename\t''"
 complete -c unpack -s t -l type -d 'Specify the format type explicitly (by default, automatically inferred from filename extension)' -r -f -a "json\t''
 toml\t''
