@@ -601,19 +601,13 @@ impl<'a, V: Nodelike, U: Nodelike> SaveTree<'a, V, U> {
         ignored
     }
 
-    fn file(&self, typ: Typ, contents: &[u8]) -> U {
+    fn text<'b>(&self, typ: Typ, contents: &str) -> Layer<'b, U, Self> {
         let config = &self.state.config;
-        match str::from_utf8(contents) {
-            Ok(contents) if typ != Typ::Bytes => {
-                let contents = match contents.strip_suffix('\n') {
-                    Some(stripped) if config.add_newlines => stripped,
-                    _ => contents,
-                };
-                U::from_string(typ, contents.into(), config)
-            }
-            // TODO 2021-06-24 trim?
-            Ok(_) | Err(_) => U::from_bytes(contents, config),
-        }
+        let contents = match contents.strip_suffix('\n') {
+            Some(stripped) if config.add_newlines => stripped,
+            _ => contents,
+        };
+        Layer::Leaf(U::from_string(typ, contents.into(), config))
     }
 
     /// Converts a value to the output format. This should have the same result
@@ -621,8 +615,8 @@ impl<'a, V: Nodelike, U: Nodelike> SaveTree<'a, V, U> {
     fn convert<'b>(&self, value: V::Ref<'a>) -> Layer<'b, U, Self> {
         let config = &self.state.config;
         match V::node_ref(value, config) {
-            Node::String(typ, contents) => Layer::Leaf(self.file(typ, contents.as_bytes())),
-            Node::Bytes(contents) => Layer::Leaf(self.file(Typ::Bytes, &contents)),
+            Node::String(typ, contents) => self.text(typ, &contents),
+            Node::Bytes(contents) => Layer::Bytes(contents.into()),
             Node::List(vs) => Layer::List(
                 vs.into_iter()
                     .map(|v| self.child(SaveNode::Value(v)))
@@ -665,7 +659,11 @@ impl<V: Nodelike, U: Nodelike> Tree<U> for SaveTree<'_, V, U> {
                 Some(same_format) => Layer::Value(same_format(v).as_ref()),
                 None => self.convert(v.as_ref()),
             },
-            Entry::File(typ, contents) => Layer::Leaf(self.file(*typ, contents)),
+            Entry::File(typ, contents) => match str::from_utf8(contents) {
+                Ok(contents) if *typ != Typ::Bytes => self.text(*typ, contents),
+                // TODO 2021-06-24 trim?
+                Ok(_) | Err(_) => Layer::Bytes(contents.into()),
+            },
             Entry::Directory(DirType::List, files) => {
                 let mut files = files.iter().collect::<Vec<_>>();
                 // ordered by the numbers at the start of their names; see `ListIndex`

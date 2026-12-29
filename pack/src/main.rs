@@ -531,16 +531,16 @@ impl<V: Nodelike> Tree<V> for PackTree<'_> {
                     let msg = format!("Unable to read {path}: {e}");
                     io::Error::new(e.kind(), msg)
                 })?;
-                Layer::Leaf(match String::from_utf8(contents) {
+                match String::from_utf8(contents) {
                     Ok(mut contents) if typ != Typ::Bytes => {
                         if config.add_newlines && contents.ends_with('\n') {
                             contents.truncate(contents.len() - 1);
                         }
-                        V::from_string(typ, contents, config)
+                        Layer::Leaf(V::from_string(typ, contents, config))
                     }
-                    Ok(contents) => V::from_bytes(contents, config),
-                    Err(e) => V::from_bytes(e.into_bytes(), config),
-                })
+                    Ok(contents) => Layer::Bytes(contents.into_bytes().into()),
+                    Err(e) => Layer::Bytes(e.into_bytes().into()),
+                }
             }
         })
     }
