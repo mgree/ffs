@@ -544,6 +544,13 @@ impl<V: Nodelike> Tree<V> for PackTree<'_> {
             }
         })
     }
+
+    fn is_map(&self) -> bool {
+        match self.kind {
+            Kind::Named => true,
+            Kind::List | Kind::File(_) => false,
+        }
+    }
 }
 
 /// Packs a directory into the configured output.

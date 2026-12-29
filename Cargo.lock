@@ -187,6 +187,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "toml_writer",
  "tracing",
  "tracing-subscriber",
  "xattr",

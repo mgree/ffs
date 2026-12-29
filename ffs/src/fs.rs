@@ -618,7 +618,7 @@ impl<'a, V: Nodelike, U: Nodelike> SaveTree<'a, V, U> {
 
     /// Converts a value to the output format. This should have the same result
     /// as resolving it and then saving that.
-    fn convert(&self, value: V::Ref<'a>) -> Layer<'a, U, Self> {
+    fn convert<'b>(&self, value: V::Ref<'a>) -> Layer<'b, U, Self> {
         let config = &self.state.config;
         match V::node_ref(value, config) {
             Node::String(typ, contents) => Layer::Leaf(self.file(typ, contents.as_bytes())),
@@ -662,7 +662,7 @@ impl<V: Nodelike, U: Nodelike> Tree<U> for SaveTree<'_, V, U> {
         let inode = self.state.inodes[inum.0 as usize].as_ref().unwrap();
         Ok(match &inode.entry {
             Entry::Lazy(v) => match self.same_format {
-                Some(same_format) => Layer::Value(same_format(v)),
+                Some(same_format) => Layer::Value(same_format(v).as_ref()),
                 None => self.convert(v.as_ref()),
             },
             Entry::File(typ, contents) => Layer::Leaf(self.file(*typ, contents)),
@@ -691,6 +691,19 @@ impl<V: Nodelike, U: Nodelike> Tree<U> for SaveTree<'_, V, U> {
                 Layer::Map(files.into_iter().collect())
             }
         })
+    }
+
+    fn is_map(&self) -> bool {
+        match self.node {
+            SaveNode::Inode(inum) => {
+                match &self.state.inodes[inum.0 as usize].as_ref().unwrap().entry {
+                    Entry::Lazy(v) => V::is_map(v.as_ref()),
+                    Entry::Directory(DirType::Named, _) => true,
+                    Entry::Directory(DirType::List, _) | Entry::File(..) => false,
+                }
+            }
+            SaveNode::Value(v) => V::is_map(v),
+        }
     }
 }
 
