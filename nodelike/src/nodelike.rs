@@ -361,7 +361,8 @@ pub mod json {
             }
         }
         fn from_reader(reader: std::boxed::Box<dyn std::io::Read>) -> Self {
-            serde_json::from_reader(reader).expect("JSON")
+            // serde_json reads a byte at a time
+            serde_json::from_reader(std::io::BufReader::new(reader)).expect("JSON")
         }
     }
 }
