@@ -12,6 +12,11 @@
   instead of losing changes and leaving a broken mount. Interrupt it
   twice to exit even if the filesystem is still in use.
 * Read JSON much faster, by buffering the input.
+* Report an error instead of panicking when input can't be parsed or
+  output can't be written, with exit status 1. `ffs` doesn't touch the
+  output file if the data can't be converted to the output format.
+* When `ffs` and `unpack` can't read the input, they remove the directory
+  they created for it, so you can fix the input and try again.
   
 ## 0.2.0 - 2026-12-10
 

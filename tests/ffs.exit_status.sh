@@ -114,11 +114,41 @@ rm dotdot.err
 [ -s ur.err ] || fail unreadablemountmsg
 rm ur.err
 
+# malformed input
+for fmt in json toml yaml
+do
+    echo '{"unfinished: [' >malformed.$fmt
+    "$TIMEOUT" -t 2 ffs malformed.$fmt 2>malformed.err
+    [ $? -eq 1 ] || fail malformed_$fmt
+    grep "Unable to read malformed.$fmt" malformed.err >/dev/null || fail malformedmsg_$fmt
+    # clean up the mountpoint, but only if we made it
+    ! [ -e malformed ] || fail malformedcleanup_$fmt
+    mkdir malformed
+    "$TIMEOUT" -t 2 ffs -m malformed malformed.$fmt 2>malformed.err
+    [ $? -eq 1 ] || fail malformedmount_$fmt
+    rmdir malformed || fail malformedkeep_$fmt
+    rm malformed.err
+done
+
+# output can't be written
+mkdir gone
+ffs -o gone/out.json single.json 2>gone.err &
+PID=$!
+"$WAITFOR" mount single
+rmdir gone
+umount single || fail goneumount
+"$WAITFOR" exit $PID
+wait $PID
+[ $? -eq 1 ] || fail gonestatus
+grep "Unable to save.*gone/out.json" gone.err >/dev/null || fail gonemsg
+rm gone.err
+
 # plain value input
 "$TIMEOUT" -t 2 ffs false.json 2>false.err
 [ $? -eq 1 ] || fail falsemountstatus
 [ -s false.err ] || fail falsemountmsg
 rm false.err
+! [ -e false ] || fail falsecleanup
 
 # bad mount point (fuser is masking this error)
 # "$TIMEOUT" -t 2 ffs /etc single.json 2>etc.err

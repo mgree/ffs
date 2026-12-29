@@ -256,12 +256,14 @@ RUST_LOG
 
 0
 
-: Successfully unmounted, whether by *umount* or by interrupting *ffs*.
+: Successfully saved and unmounted, whether by *umount* or by
+  interrupting *ffs*.
 
 1
 
-: A FUSE or other filesystem error occurred, or *ffs* was interrupted
-  twice and exited while the filesystem was still in use.
+: A FUSE or other filesystem error occurred, *ffs* couldn't read its
+  input or save its output, or *ffs* was interrupted twice and exited
+  while the filesystem was still in use.
 
 2
 

@@ -4,7 +4,7 @@ use tracing::{debug, error, info, warn};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use nodelike::config::{
     Config, ERROR_STATUS_CLI, ERROR_STATUS_FUSE, Input, Munge, POSSIBLE_FORMATS,
@@ -72,7 +72,10 @@ pub fn config_from_unpack_args() -> Config {
     config.mount = match args.get_one::<String>("INTO") {
         Some(mount_point) => {
             match std::fs::create_dir(mount_point) {
-                Ok(_) => Some(PathBuf::from(mount_point)),
+                Ok(_) => {
+                    config.cleanup_mount = true;
+                    Some(PathBuf::from(mount_point))
+                }
                 Err(_) => {
                     // if dir is empty then we can use it
                     let mount = PathBuf::from(mount_point);
@@ -127,6 +130,7 @@ pub fn config_from_unpack_args() -> Config {
                     }
 
                     // We did it!
+                    config.cleanup_mount = true;
                     Some(mount_dir)
                 }
             }
@@ -295,6 +299,19 @@ fn unpack<V: Nodelike>(root: V, root_path: PathBuf, config: &Config) -> std::io:
     Ok(())
 }
 
+/// Reports an error and exits, before we've unpacked anything. If we created the
+/// directory to unpack into, removes it.
+fn fail(msg: &dyn std::fmt::Display, mount: &Path, config: &Config) -> ! {
+    error!("{msg}");
+    if config.cleanup_mount
+        && let Err(e) = fs::remove_dir(mount)
+    {
+        let mount = mount.display();
+        warn!("Unable to clean up directory '{mount}': {e}");
+    }
+    std::process::exit(ERROR_STATUS_FUSE);
+}
+
 fn main() -> std::io::Result<()> {
     let config = config_from_unpack_args();
 
@@ -308,8 +325,9 @@ fn main() -> std::io::Result<()> {
     info!("mount: {mount:?}");
 
     let reader = match config.input_reader() {
-        Some(reader) => reader,
-        None => {
+        Ok(Some(reader)) => reader,
+        Err(e) => fail(&e, &mount, &config),
+        Ok(None) => {
             // Empty input: the mount directory already exists, so just
             // leave it as an empty directory.
             info!("Empty input; unpacked into empty directory {mount:?}");
@@ -317,15 +335,27 @@ fn main() -> std::io::Result<()> {
         }
     };
 
-    fn run_unpack<V: Nodelike>(value: V, mount: PathBuf, config: &Config) -> std::io::Result<()> {
+    fn run_unpack<V: Nodelike>(
+        value: std::io::Result<V>,
+        mount: PathBuf,
+        config @ Config {
+            input,
+            input_format,
+            ..
+        }: &Config,
+    ) -> std::io::Result<()> {
+        let value = value.unwrap_or_else(|e| {
+            let msg = format!("Unable to read {input} as {input_format}: {e}");
+            fail(&msg, &mount, config)
+        });
+
         if value.is_dir() {
             unpack(value, mount, config)
         } else {
-            error!(
-                "The root of the unpacked form must be a directory, but '{}' only unpacks into a single file.",
-                mount.display()
+            let msg = format!(
+                "The root of the unpacked form must be a directory, but '{input}' only unpacks into a single file."
             );
-            std::process::exit(ERROR_STATUS_FUSE);
+            fail(&msg, &mount, config)
         }
     }
     match config.input_format {
