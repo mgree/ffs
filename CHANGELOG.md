@@ -6,6 +6,8 @@
 * Fix data loss: overwriting part of a file (or calling `fallocate` on
   it) truncated the rest.
 * Fix I/O errors when reading large files.
+* Free the memory used by deleted and replaced files, instead of keeping
+  their contents until unmounting.
 * Report an error instead of crashing when a file is made too big to fit
   in memory.
 * Interrupting `ffs` (Ctrl-C, `SIGTERM`, or `SIGHUP`) unmounts and saves,

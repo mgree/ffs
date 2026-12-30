@@ -77,6 +77,11 @@ pub struct INode<V: Nodelike> {
     pub crtime: SystemTime,
     /// The actual file contents.
     pub entry: Entry<V>,
+    /// How many times we've given this inode to the kernel, less the times it
+    /// has told us to `forget` it. Until that's 0, the kernel can still use it.
+    lookups: u64,
+    /// Whether this inode has been deleted, i.e., is in no directory.
+    deleted: bool,
 }
 
 /// File contents. Either a `File` containing bytes or a `Directory`, mapping
@@ -465,6 +470,43 @@ impl<V: Nodelike> FSState<V> {
         }
     }
 
+    /// Replies with an inode, which the kernel can then use until it `forget`s it.
+    fn reply_entry(&mut self, inum: INodeNo, reply: ReplyEntry) {
+        match self.get_mut(inum) {
+            Err(_e) => reply.error(Errno::ENOENT),
+            Ok(inode) => {
+                inode.lookups += 1;
+                reply.entry(&TTL, &inode.attr(), fuser::Generation(0));
+            }
+        }
+    }
+
+    /// Notes that an inode was removed from its directory. If it's still open,
+    /// it stays around until the kernel is done with it.
+    fn delete(&mut self, inum: INodeNo) {
+        if let Some(Some(inode)) = self.inodes.get_mut(inum.0 as usize) {
+            inode.deleted = true;
+        }
+        self.forget(inum, 0);
+    }
+
+    /// Notes that the kernel has dropped `lookups` references to an inode,
+    /// freeing the inode if it was deleted and there are none left.
+    fn forget(&mut self, inum: INodeNo, lookups: u64) {
+        // reloading frees inodes the kernel still knows about
+        let Some(slot) = self.inodes.get_mut(inum.0 as usize) else {
+            return;
+        };
+        let Some(inode) = slot else {
+            return;
+        };
+
+        inode.lookups = inode.lookups.saturating_sub(lookups);
+        if inode.deleted && inode.lookups == 0 {
+            *slot = None;
+        }
+    }
+
     fn check_access(&self, req: &Request) -> bool {
         req.uid() == Some(0) || req.uid() == Some(self.config.uid)
     }
@@ -708,6 +750,8 @@ impl<V: Nodelike> INode<V> {
             crtime: now,
             ctime: now,
             mtime: now,
+            lookups: 0,
+            deleted: false,
         }
     }
 
@@ -968,15 +1012,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             }
         };
 
-        let file = match state.get(inum) {
-            Err(_e) => {
-                reply.error(Errno::ENOENT);
-                return;
-            }
-            Ok(inode) => inode,
-        };
-
-        reply.entry(&TTL, &file.attr(), fuser::Generation(0));
+        state.reply_entry(inum, reply);
     }
 
     #[instrument(level = "debug", skip(self, _req, reply))]
@@ -1522,7 +1558,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             },
         };
 
-        reply.entry(&TTL, &state.get(inum).unwrap().attr(), fuser::Generation(0));
+        state.reply_entry(inum, reply);
     }
 
     #[instrument(level = "debug", skip(self, req, reply))]
@@ -1604,7 +1640,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             },
         };
 
-        reply.entry(&TTL, &state.get(inum).unwrap().attr(), fuser::Generation(0));
+        state.reply_entry(inum, reply);
     }
 
     #[instrument(level = "debug", skip(self, req, reply))]
@@ -1663,6 +1699,13 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         reply.written(data.len() as u32);
     }
 
+    #[instrument(level = "debug", skip(self, _req))]
+    fn forget(&self, _req: &Request, ino: INodeNo, nlookup: u64) {
+        info!("called");
+
+        self.state.lock().unwrap().forget(ino, nlookup);
+    }
+
     #[instrument(level = "debug", skip(self, req, reply))]
     fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         info!("called");
@@ -1708,20 +1751,22 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         };
 
         // ensure it's a regular file
-        match files.get(filename) {
+        let inum = match files.get(filename) {
             Some(DirEntry {
                 kind: FileType::RegularFile,
+                inum,
                 ..
-            }) => (),
+            }) => *inum,
             _ => {
                 reply.error(Errno::EPERM);
                 return;
             }
-        }
+        };
 
         // try to remove it
         let res = files.remove(filename);
         assert!(res.is_some());
+        state.delete(inum);
         state.dirty = true;
         reply.ok();
     }
@@ -1815,6 +1860,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         // try to remove it
         let res = files.remove(filename);
         assert!(res.is_some());
+        state.delete(inum);
         state.dirty = true;
         reply.ok();
     }
@@ -2009,6 +2055,13 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
             Err(_) => panic!("missing inode {src_inum} moved from {parent} to {newparent}"),
         }
 
+        // whatever used to be at tgt is gone
+        if let Some((_, tgt_inum)) = tgt_info
+            && tgt_inum != src_inum
+        {
+            state.delete(tgt_inum);
+        }
+
         state.dirty = true;
         reply.ok();
     }
@@ -2125,9 +2178,6 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
     }
 
     // Unimplemented/default-implementation calls
-    #[instrument(level = "debug", skip(self, _req))]
-    fn forget(&self, _req: &Request, _ino: INodeNo, _nlookup: u64) {}
-
     #[instrument(level = "debug", skip(self, _req, reply))]
     fn readlink(&self, _req: &Request, _ino: INodeNo, reply: ReplyData) {
         info!("called");
