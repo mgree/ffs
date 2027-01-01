@@ -1088,6 +1088,24 @@ pub mod yaml {
         }
     }
 
+    // yaml-rust can return a successful parse with BadValue in place of a
+    // scalar it couldn't convert. Check before unpacking any part of the input.
+    fn has_bad_value(v: &Yaml) -> bool {
+        match v {
+            Yaml::BadValue => true,
+            Yaml::Array(vs) => vs.iter().any(has_bad_value),
+            Yaml::Hash(fvs) => fvs
+                .iter()
+                .any(|(k, v)| has_bad_value(k) || has_bad_value(v)),
+            Yaml::Real(_)
+            | Yaml::Integer(_)
+            | Yaml::String(_)
+            | Yaml::Boolean(_)
+            | Yaml::Alias(_)
+            | Yaml::Null => false,
+        }
+    }
+
     fn yaml_size(v: &Yaml) -> usize {
         match v {
             Yaml::Real(_)
@@ -1267,15 +1285,19 @@ pub mod yaml {
         fn from_reader(mut reader: impl io::Read) -> io::Result<Self> {
             let mut text = String::new();
             let _len = reader.read_to_string(&mut text)?;
-            yaml_rust::YamlLoader::load_from_str(&text)
-                .map(|vs| {
-                    Value(if vs.len() == 1 {
-                        vs.into_iter().next().unwrap()
-                    } else {
-                        Yaml::Array(vs)
-                    })
-                })
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            let vs = yaml_rust::YamlLoader::load_from_str(&text)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            if vs.iter().any(has_bad_value) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid YAML value",
+                ));
+            }
+            Ok(Value(if vs.len() == 1 {
+                vs.into_iter().next().unwrap()
+            } else {
+                Yaml::Array(vs)
+            }))
         }
 
         fn write_tree<T: Tree<Self>>(
@@ -1323,6 +1345,34 @@ pub mod yaml {
             fn is_map(&self) -> bool {
                 Value::is_map(self.value.as_ref())
             }
+        }
+
+        #[test]
+        fn rejects_bad_yaml_values() {
+            for sample in [
+                "!!int foo",
+                "a: !!int foo",
+                "[1, !!bool foo]",
+                "a: [null, {b: !!float foo}]",
+                "---\na: 1\n---\n!!null foo",
+            ] {
+                let err = Value::from_reader(sample.as_bytes()).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{sample}");
+            }
+        }
+
+        #[test]
+        fn reads_valid_yaml_values() {
+            let sample = "[!!int 42, null, 'bad YAML value']";
+            let value = Value::from_reader(sample.as_bytes()).unwrap();
+            assert_eq!(
+                value.0,
+                Yaml::Array(vec![
+                    Yaml::Integer(42),
+                    Yaml::Null,
+                    Yaml::String("bad YAML value".into()),
+                ])
+            );
         }
 
         #[test]
