@@ -419,7 +419,8 @@ impl<V: Nodelike> FSState<V> {
         self.inodes[idx] = Some(inode);
 
         if let Some(nodes) = &new_nodes {
-            debug!("new_nodes = {nodes:?}");
+            let count = nodes.len();
+            debug!("{count} new nodes");
         }
 
         Ok(new_nodes)
@@ -1449,7 +1450,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         }
     }
 
-    #[instrument(level = "debug", skip(self, _req, reply))]
+    #[instrument(level = "debug", skip(self, _req, reply, _security_contexts))]
     fn create(
         &self,
         _req: &Request,
@@ -1469,7 +1470,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         reply.error(Errno::ENOSYS);
     }
 
-    #[instrument(level = "debug", skip(self, req, reply))]
+    #[instrument(level = "debug", skip(self, req, reply, _security_contexts))]
     fn mknod(
         &self,
         req: &Request,
@@ -1561,7 +1562,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         state.reply_entry(inum, reply);
     }
 
-    #[instrument(level = "debug", skip(self, req, reply))]
+    #[instrument(level = "debug", skip(self, req, reply, _security_contexts))]
     fn mkdir(
         &self,
         req: &Request,
@@ -1643,7 +1644,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         state.reply_entry(inum, reply);
     }
 
-    #[instrument(level = "debug", skip(self, req, reply))]
+    #[instrument(level = "debug", skip(self, req, reply, data), fields(len = data.len()))]
     fn write(
         &self,
         req: &Request,
@@ -2160,7 +2161,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
     }
 
     // TODO
-    #[instrument(level = "debug", skip(self, _req, reply))]
+    #[instrument(level = "debug", skip(self, _req, reply, _in_data), fields(len = _in_data.len()))]
     fn ioctl(
         &self,
         _req: &Request,
@@ -2185,7 +2186,7 @@ impl<V: Nodelike + Clone + 'static> Filesystem for FS<V> {
         reply.error(Errno::ENOSYS);
     }
 
-    #[instrument(level = "debug", skip(self, _req, reply))]
+    #[instrument(level = "debug", skip(self, _req, reply, _security_contexts))]
     fn symlink(
         &self,
         _req: &Request,
