@@ -18,6 +18,8 @@
   output can't be written, with exit status 1.
 * Fix `ffs` and `unpack` treating pipes, like `<(cmd)`, as empty files.
 * Fix strings like `0o17` turning into numbers when saved as YAML.
+* Report an error for YAML values that don't match their tags, like
+  `!!int foo`, instead of replacing them.
 * `pack` and `ffs` no longer save text like `Nan` and `infinity` as floats
   in TOML. (`inf` and `nan` are still floats.)
 * When `ffs` and `unpack` can't read the input, they remove the directory
